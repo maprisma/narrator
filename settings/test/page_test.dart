@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maprisma_narrator/ai_settings.dart';
+import 'package:maprisma_narrator/ask_ai.dart';
 import 'package:maprisma_narrator/bridge.dart';
 import 'package:maprisma_narrator/main.dart';
 
@@ -16,92 +20,545 @@ class FakeBridge extends Bridge {
 }
 
 void main() {
-  testWidgets('renders every group from a full state', (tester) async {
-    tester.view.physicalSize = const Size(640, 3000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final bridge = FakeBridge({
-      'status': 'Off',
-      'enabled': false,
-      'backend_ready': true,
-      'setup_busy': false,
-      'missing_packages': [],
-      'checks': [
-        {'ok': false, 'problem': 'No voice yet', 'fixes': [{'label': 'Install voice', 'command': 'install-kokoro'}]},
-      ],
-      'notices': [{'title': 'Voice', 'text': 'failed'}],
-      'languages': [
-        {'value': 'en', 'label': 'English'},
-        {'value': 'de', 'label': 'German · Deutsch'},
-      ],
-      'voices': [{'value': 'kokoro-martin', 'label': 'Martin · Kokoro'}],
-      'audio_outputs': [{'value': 'auto', 'label': 'Automatic'}],
-      'kokoro_languages': {'de': true, 'en': true},
-      'kokoro_updates': {'de': {'available': true, 'message': 'A newer model is available'}},
-      'translator_models': ['qwen2.5'],
-      'key_ready': true,
-      'translator_key_ready': true,
-      'online_models': ['tts-1'],
-      'custom_area': [0, 0, 800, 600],
-      'settings': {
-        'language': 'en',
-        'speed': 1.0,
-        'voice': 'kokoro-martin',
-        'audio_output': 'auto',
-        'translate_to': 'de',
-        'translator': 'llm',
-        'translator_endpoint': 'http://127.0.0.1:8080/v1',
-        'translator_model': 'qwen2.5',
-        'provider': 'Local',
-      },
-    });
-    await tester.pumpWidget(SettingsApp(bridge: bridge));
-    await tester.pump();
-    for (final text in ['Install voice', 'Last problem', 'Reading', 'Selected area (800×600 px)', 'Voice',
-        'Kokoro model updates', 'Update', 'Qwen voice', 'Speech server', 'Models on the server', 'Translation',
-        'Translator', 'Test translation', 'Saved token of the server in use', 'Corners', 'F12 saves a screenshot']) {
-      expect(find.text(text), findsWidgets, reason: text);
-    }
-    await tester.tap(find.text('Install voice'));
-    await tester.pump();
-    expect(bridge.sent.last, {'command': 'install-kokoro'});
-    await tester.tap(find.text('Select…'));
-    await tester.pump();
-    expect(bridge.sent.last, {'command': 'select-area'});
-    await tester.pumpWidget(const SizedBox());
+  late Directory tempDir;
+  late File Function() savedAiFile;
+
+  setUp(() {
+    tempDir = Directory.systemTemp.createTempSync('narrator-page-test-');
+    savedAiFile = aiSettingsFile;
+    aiSettingsFile = () => File('${tempDir.path}/settings.json');
+    aiSettings.value = const NarratorAiSettings();
   });
 
-  testWidgets('status group offers Start, Pause and Stop when ready', (tester) async {
-    tester.view.physicalSize = const Size(640, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final bridge = FakeBridge({
-      'status': 'Ready',
-      'enabled': false,
-      'backend_ready': true,
-      'setup_busy': false,
-      'missing_packages': [],
-      'checks': [
-        {'ok': true},
-      ],
-      'settings': {'language': 'en', 'speed': 1.0, 'provider': 'Local'},
-    });
-    await tester.pumpWidget(SettingsApp(bridge: bridge));
-    await tester.pump();
-    expect(find.text('Start'), findsOneWidget);
-    await tester.tap(find.text('Start'));
-    await tester.pump();
-    expect(bridge.sent.last, {'command': 'on'});
-    bridge.state['enabled'] = true;
-    await tester.pumpWidget(SettingsApp(bridge: bridge));
-    await tester.pump();
-    expect(find.text('Read again'), findsOneWidget);
-    expect(find.text('Read active window'), findsOneWidget);
-    expect(find.text('Pause'), findsOneWidget);
-    expect(find.text('Stop'), findsOneWidget);
-    await tester.tap(find.text('Read again'));
-    await tester.pump();
-    expect(bridge.sent.last, {'command': 'reread'});
-    await tester.pumpWidget(const SizedBox());
+  tearDown(() {
+    aiSettingsFile = savedAiFile;
+    aiSettings.value = const NarratorAiSettings();
+    if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
+
+  testWidgets(
+    'renders every group from a full state and collapses advanced engines by default',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 4200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final runner = FakeNarratorAskRunner(
+        helpers: const [
+          NarratorAiHelper(
+            id: 'claude',
+            name: 'Claude Code',
+            installed: true,
+            ready: true,
+            local: false,
+            verified: true,
+          ),
+        ],
+        localServers: const [
+          DetectedLocalLlmServer(
+            name: 'Ollama',
+            endpoint: 'http://127.0.0.1:11434/v1',
+            models: ['qwen3:8b', 'llama3.2'],
+          ),
+        ],
+      );
+
+      final bridge = FakeBridge({
+        'status': 'Off',
+        'enabled': false,
+        'backend_ready': true,
+        'setup_busy': false,
+        'missing_packages': [],
+        'checks': [
+          {
+            'ok': false,
+            'problem': 'No voice yet',
+            'fixes': [
+              {'label': 'Install voice', 'command': 'install-kokoro'},
+            ],
+          },
+        ],
+        'notices': [
+          {'title': 'Voice', 'text': 'failed'},
+        ],
+        'languages': [
+          {'value': 'en', 'label': 'English'},
+          {'value': 'de', 'label': 'German · Deutsch'},
+        ],
+        'voices': [
+          {'value': 'kokoro-martin', 'label': 'Martin · Kokoro'},
+        ],
+        'audio_outputs': [
+          {'value': 'auto', 'label': 'Automatic'},
+        ],
+        'kokoro_packs': {
+          'de': {'installed': true},
+          'en': {'installed': true, 'variant': 'full'},
+        },
+        'kokoro_languages': {'de': true, 'en': true},
+        'kokoro_updates': {
+          'de': {'available': true, 'message': 'A newer model is available'},
+        },
+        'translator_models': ['qwen2.5'],
+        'key_ready': true,
+        'translator_key_ready': true,
+        'online_models': ['tts-1'],
+        'custom_area': [0, 0, 800, 600],
+        'settings': {
+          'language': 'en',
+          'speed': 1.0,
+          'voice': 'kokoro-martin',
+          'audio_output': 'auto',
+          'translate_to': 'de',
+          'translator': 'llm',
+          'translator_endpoint': 'http://127.0.0.1:8080/v1',
+          'translator_model': 'qwen2.5',
+          'provider': 'Local',
+        },
+      });
+
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+
+      for (final text in [
+        'Install voice',
+        'Last problem',
+        'Ask AI',
+        'Reading',
+        'Turns Kindle and PDF pages automatically; waits if a page needs a manual turn',
+        'Selected area (800×600 px)',
+        'Voice',
+        'Kokoro German',
+        'Kokoro Multilingual v1.0',
+        'Update',
+        'Translation',
+        'Translator',
+        'Detected local servers',
+        'Test translation',
+        'Advanced voice engines',
+        'Corners',
+        'F12 saves a screenshot',
+      ]) {
+        expect(find.text(text), findsWidgets, reason: text);
+      }
+
+      // Advanced engines (Qwen + Speech server) stay collapsed when Local voice is active.
+      expect(find.text('Qwen voice'), findsNothing);
+      expect(find.text('Speech server'), findsNothing);
+
+      // Expand Advanced voice engines to verify Qwen & Speech server are accessible.
+      await tester.tap(find.byKey(const ValueKey('advanced-engines-toggle')));
+      await tester.pumpAndSettle();
+      for (final text in [
+        'Qwen voice',
+        'Speech server',
+        'Models on the server',
+        'Saved token of the server in use',
+      ]) {
+        expect(find.text(text), findsWidgets, reason: text);
+      }
+
+      await tester.tap(find.text('Install voice'));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'install-kokoro'});
+
+      await tester.tap(find.text('Select…'));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'select-area'});
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'status group offers Start, Pause, Stop, Prev/Next page, Read again and Read active window',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final bridge = FakeBridge({
+        'status': 'Ready',
+        'enabled': false,
+        'backend_ready': true,
+        'setup_busy': false,
+        'missing_packages': [],
+        'checks': [
+          {'ok': true},
+        ],
+        'settings': {'language': 'en', 'speed': 1.0, 'provider': 'Local'},
+      });
+
+      await tester.pumpWidget(
+        SettingsApp(
+          bridge: bridge,
+          askRunner: FakeNarratorAskRunner(helpers: const []),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Start'), findsOneWidget);
+      await tester.tap(find.text('Start'));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'on'});
+
+      bridge.state['enabled'] = true;
+      await tester.pumpWidget(
+        SettingsApp(
+          bridge: bridge,
+          askRunner: FakeNarratorAskRunner(helpers: const []),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Read again'), findsOneWidget);
+      expect(find.text('Read active window'), findsOneWidget);
+      expect(find.text('Pause'), findsOneWidget);
+      expect(find.text('Stop'), findsOneWidget);
+      expect(find.byKey(const ValueKey('prev-page-button')), findsOneWidget);
+      expect(find.byKey(const ValueKey('next-page-button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('prev-page-button')));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'prev-page'});
+
+      await tester.tap(find.byKey(const ValueKey('next-page-button')));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'next-page'});
+
+      await tester.tap(find.text('Read again'));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'reread'});
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Ask AI card fills suggestions, sends prompt, runs 1-click actions, and hides cloud notice for local helpers',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 2600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final runner = FakeNarratorAskRunner(
+        helpers: const [
+          NarratorAiHelper(
+            id: 'claude',
+            name: 'Claude Code',
+            installed: true,
+            ready: true,
+            local: false,
+            verified: true,
+          ),
+          NarratorAiHelper(
+            id: 'pi:local/qwen3',
+            name: 'pi · qwen3',
+            installed: true,
+            ready: true,
+            local: true,
+            verified: true,
+          ),
+        ],
+      );
+
+      final bridge = FakeBridge({
+        'status': 'Ready',
+        'enabled': false,
+        'backend_ready': true,
+        'setup_busy': false,
+        'checks': [
+          {'ok': true},
+        ],
+        'languages': [
+          {'value': 'en', 'label': 'English'},
+          {'value': 'de', 'label': 'German · Deutsch'},
+        ],
+        'settings': {'language': 'en', 'speed': 1.0, 'provider': 'Local'},
+      });
+
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+
+      // Cloud helper shows token hint.
+      expect(
+        find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
+        findsOneWidget,
+      );
+
+      // Clicking a suggestion fills the prompt without auto-sending.
+      await tester.tap(find.byKey(const ValueKey('narrator-ask-suggestion-0')));
+      await tester.pump();
+      expect(runner.calls, isEmpty);
+
+      // Clicking Ask sends the prompt and renders answer + 1-click actions.
+      await tester.tap(find.byKey(const ValueKey('narrator-ask-ai-submit')));
+      await tester.pumpAndSettle();
+      expect(runner.calls.length, 1);
+      expect(runner.calls.first.helperId, 'claude');
+      expect(
+        find.byKey(const ValueKey('narrator-ask-ai-answer')),
+        findsOneWidget,
+      );
+      expect(find.text('Install Kokoro German (Martin)'), findsOneWidget);
+
+      // Clicking the 1-click action sends install-kokoro to the bridge.
+      await tester.tap(find.byKey(const ValueKey('narrator-ask-action-0')));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'install-kokoro', 'language': 'de'});
+
+      // Switching to a local helper hides the cloud-token notice.
+      saveAiSettings(helper: 'pi:local/qwen3');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Kokoro pack downloads, variant selection, progress cancel, and Piper voice picker',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final bridge = FakeBridge({
+        'status': 'Ready',
+        'enabled': false,
+        'backend_ready': true,
+        'setup_busy': false,
+        'installing_kokoro': false,
+        'checks': [
+          {'ok': true},
+        ],
+        'languages': [
+          {'value': 'de', 'label': 'German · Deutsch'},
+          {'value': 'en', 'label': 'English'},
+        ],
+        'kokoro_packs': [
+          {'id': 'de', 'installed': false, 'mb': 326},
+          {'id': 'en', 'installed': false, 'mb': 353, 'active_variant': null},
+        ],
+        'piper_voices': [
+          {'id': 'de', 'language': 'de', 'label': 'Thorsten'},
+          {'id': 'de_kerstin', 'language': 'de', 'label': 'Kerstin · female'},
+        ],
+        'settings': {'language': 'de', 'speed': 1.0, 'provider': 'Local'},
+      });
+
+      await tester.pumpWidget(
+        SettingsApp(
+          bridge: bridge,
+          askRunner: FakeNarratorAskRunner(helpers: const []),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Neither pack installed -> Check/Update hidden, Download buttons shown.
+      expect(find.text('Check'), findsNothing);
+      expect(find.byKey(const ValueKey('download-kokoro-de')), findsOneWidget);
+      expect(find.byKey(const ValueKey('download-kokoro-en')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('download-kokoro-de')));
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'install-kokoro', 'language': 'de'});
+
+      // Select Fast CPU INT8 variant and download Multilingual v1.0.
+      await tester.tap(find.byKey(const ValueKey('kokoro-variant-choice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fast CPU INT8 · 142 MB'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('download-kokoro-en')));
+      await tester.pump();
+      expect(bridge.sent.last, {
+        'command': 'install-kokoro',
+        'language': 'en',
+        'variant': 'int8',
+      });
+
+      // Switch Install more voices engine to Piper, pick Kerstin, and click Install.
+      await tester.tap(find.text('Piper'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('install-piper-voice')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('install-piper-voice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kerstin · female'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('install-voice-button')));
+      await tester.pump();
+      expect(bridge.sent.last, {
+        'command': 'setup',
+        'language': 'de',
+        'engine': 'piper',
+        'voice': 'de_kerstin',
+      });
+
+      // Inline progress shows when installing_kokoro is true.
+      bridge.state['installing_kokoro'] = true;
+      bridge.state['provider_status'] = 'Downloading kokoro-v1.0.onnx: 45%';
+      await tester.pumpWidget(
+        SettingsApp(
+          bridge: bridge,
+          askRunner: FakeNarratorAskRunner(helpers: const []),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('kokoro-install-progress')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('kokoro-install-progress')),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pump();
+      expect(bridge.sent.last, {'command': 'cancel-kokoro-install'});
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'simplified Translation UI supports Offline NLLB-200 and Local/Custom LLM with detected servers and manual fields',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final runner = FakeNarratorAskRunner(
+        helpers: const [],
+        localServers: const [
+          DetectedLocalLlmServer(
+            name: 'Ollama',
+            endpoint: 'http://127.0.0.1:11434/v1',
+            models: ['qwen3:8b', 'llama3.2'],
+          ),
+        ],
+      );
+
+      final bridge = FakeBridge({
+        'status': 'Ready',
+        'enabled': false,
+        'backend_ready': true,
+        'setup_busy': false,
+        'nllb_ready': false,
+        'translator_key_ready': true,
+        'checks': [
+          {'ok': true},
+        ],
+        'languages': [
+          {'value': 'en', 'label': 'English'},
+          {'value': 'de', 'label': 'German · Deutsch'},
+        ],
+        'settings': {
+          'language': 'en',
+          'translate_to': 'de',
+          'translator': 'nllb',
+          'provider': 'Local',
+        },
+      });
+
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+
+      // Offline NLLB-200 shows 1-click Install button.
+      expect(find.text('Offline (NLLB-200)'), findsOneWidget);
+      expect(find.text('Offline translator'), findsOneWidget);
+
+      // Switch to Local or custom LLM.
+      await tester.tap(find.text('Local or custom LLM'));
+      await tester.pumpAndSettle();
+      bridge.state['settings'] = {
+        ...bridge.state['settings'] as Map<String, dynamic>,
+        'translator': 'llm',
+      };
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+
+      // Click detected Ollama server chip -> configures endpoint + auto-picks first model.
+      expect(
+        find.byKey(const ValueKey('detected-server-Ollama')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('detected-server-Ollama')));
+      await tester.pump();
+      expect(
+        bridge.sent.any(
+          (p) =>
+              p['command'] == 'configure' &&
+              (p['settings'] as Map)['translator_endpoint'] ==
+                  'http://127.0.0.1:11434/v1' &&
+              (p['settings'] as Map)['translator_model'] == 'qwen3:8b',
+        ),
+        isTrue,
+      );
+      expect(bridge.sent.last, {'command': 'translator-models'});
+
+      // Enter custom HTTPS endpoint + Apply.
+      final endpointField = find.descendant(
+        of: find.byKey(const ValueKey('translator-endpoint-entry')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(endpointField, 'https://api.example.com/v1');
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('apply-translator-endpoint')),
+      );
+      await tester.pump();
+      expect(
+        bridge.sent.any(
+          (p) =>
+              p['command'] == 'configure' &&
+              (p['settings'] as Map)['translator_endpoint'] ==
+                  'https://api.example.com/v1',
+        ),
+        isTrue,
+      );
+
+      // Enter manual model name + Apply.
+      final modelField = find.descendant(
+        of: find.byKey(const ValueKey('translator-model-entry')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(modelField, 'gpt-4o-mini');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('apply-translator-model')));
+      await tester.pump();
+      expect(bridge.sent.last, {
+        'command': 'configure',
+        'settings': {'translator': 'llm', 'translator_model': 'gpt-4o-mini'},
+      });
+
+      // Enter API key + Save key, then Clear.
+      final tokenField = find.descendant(
+        of: find.byKey(const ValueKey('translator-token-entry')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(tokenField, 'sk-secret-123');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('save-translator-key')));
+      await tester.pump();
+      expect(bridge.sent.last, {
+        'command': 'configure-translator-token',
+        'token': 'sk-secret-123',
+        'remember_token': false,
+      });
+
+      await tester.tap(find.byKey(const ValueKey('clear-translator-key')));
+      await tester.pump();
+      expect(bridge.sent.last, {
+        'command': 'configure-translator-token',
+        'token': '',
+        'remember_token': false,
+      });
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

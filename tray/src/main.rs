@@ -80,6 +80,8 @@ fn model(s: &Value) -> Vec<Entry> {
         vec![
             (2, pause.into(), true, Some(json!({"command":"pause"}))),
             (3, tr("Stop").into(), true, Some(json!({"command":"off"}))),
+            (4, tr("Next page").into(), true, Some(json!({"command":"next-page"}))),
+            (5, tr("Previous page").into(), true, Some(json!({"command":"prev-page"}))),
         ]
     };
     rows.push((9, tr("Settings…").into(), true, Some(json!({"window":"open"}))));
@@ -397,13 +399,17 @@ mod tests {
         assert!(off[0].enabled);
         assert_eq!(off[0].action, Some(json!({"command":"on"})));
         assert!(!row(json!({"enabled":false,"backend_ready":false}))[0].enabled);
-        // Reading: Pause and Stop (the click used to stop; now the menu and middle click do).
+        // Reading: Pause, Stop, Next page, Previous page (and Settings).
         let reading = row(json!({"enabled":true,"paused":false,"backend_ready":true}));
-        assert_eq!(reading.len(), 3);
+        assert_eq!(reading.len(), 5);
         assert_eq!(reading[0].label, tr("Pause"));
         assert_eq!(reading[0].action, Some(json!({"command":"pause"})));
         assert_eq!(reading[1].label, tr("Stop"));
         assert_eq!(reading[1].action, Some(json!({"command":"off"})));
+        assert_eq!(reading[2].label, tr("Next page"));
+        assert_eq!(reading[2].action, Some(json!({"command":"next-page"})));
+        assert_eq!(reading[3].label, tr("Previous page"));
+        assert_eq!(reading[3].action, Some(json!({"command":"prev-page"})));
         let paused = row(json!({"enabled":true,"paused":true,"backend_ready":true}));
         assert_eq!(paused[0].label, tr("Resume"));
         assert_eq!(paused[0].action, Some(json!({"command":"pause"})));
@@ -413,7 +419,7 @@ mod tests {
         assert_eq!(settings.label, tr("Settings…"));
         assert_eq!(settings.action, Some(json!({"window":"open"})));
         let ids: Vec<i32> = reading.iter().map(|e| e.id).collect();
-        assert_eq!(ids, [2, 3, 9]);
+        assert_eq!(ids, [2, 3, 4, 5, 9]);
     }
 
     #[test]

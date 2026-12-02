@@ -351,8 +351,8 @@ send();"#,
                     &(
                         area.0,
                         area.1,
-                        area.2 as u32,
-                        area.3 as u32,
+                        area.2,
+                        area.3,
                         options,
                         Fd::from(&write),
                     ),
@@ -523,10 +523,21 @@ mod tests {
     }
     #[test]
     fn keys() {
-        assert_eq!(evdev("Next"), evdev("Page_Down"));
+        assert_eq!(evdev("Left"), Some(105));
+        assert_eq!(evdev("Right"), Some(106));
+        assert_eq!(evdev("Next"), Some(109));
+        assert_eq!(evdev("Page_Down"), Some(109));
         assert_eq!(evdev("Prior"), Some(104));
+        assert_eq!(evdev("Page_Up"), Some(104));
+        assert_eq!(evdev("Escape"), Some(1));
         assert_eq!(evdev("space"), Some(57));
         assert_eq!(evdev("bad"), None);
+    }
+    #[test]
+    fn capture_area_dbus_signature() {
+        use zbus::zvariant::Type;
+        type CaptureAreaArgs<'a> = (i32, i32, i32, i32, HashMap<&'a str, OwnedValue>, Fd<'a>);
+        assert_eq!(CaptureAreaArgs::SIGNATURE.to_string(), "(iiiia{sv}h)");
     }
     #[test]
     fn pixels() {

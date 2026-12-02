@@ -71,11 +71,34 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(list(Path(folder).iterdir()),[target])
 
     def test_unavailable_optional_engines_are_not_advertised(self):
+        from languages import KOKORO
         with patch('reader.voice_is_available',side_effect=lambda key:key.startswith('kokoro-')):
             self.assertEqual(set(available_voices('de')),{'kokoro-martin'})
-            self.assertEqual(set(available_voices('en')),{'kokoro-heart','kokoro-nicole','kokoro-adam','kokoro-bf_emma','kokoro-bm_george'})
-            self.assertEqual(set(available_voices('es')),{'kokoro-ef_dora','kokoro-em_alex'})
+            en_voices = set(available_voices('en'))
+            self.assertEqual(len(en_voices), len(KOKORO['en'][2]))
+            self.assertTrue({'kokoro-heart','kokoro-nicole','kokoro-adam','kokoro-bf_emma','kokoro-bm_george','kokoro-af_bella','kokoro-bm_lewis'} <= en_voices)
+            self.assertEqual(set(available_voices('es')),{'kokoro-ef_dora','kokoro-em_alex','kokoro-em_santa'})
             self.assertEqual(set(available_voices('nl')),set())
+
+    def test_install_piper_supports_extra_voice_id(self):
+        import wave
+        import install_piper
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            settings = install_piper.installed_settings(data, 'de', 'de_kerstin')
+            self.assertTrue(settings['piper_model'].endswith('de_DE-kerstin-low.onnx'))
+            self.assertTrue(settings['piper_config'].endswith('de_DE-kerstin-low.onnx.json'))
+            def fake_run(cmd, stream=False):
+                if '-f' in cmd:
+                    out = Path(cmd[cmd.index('-f') + 1])
+                    with wave.open(str(out), 'wb') as audio:
+                        audio.setnchannels(1); audio.setsampwidth(2); audio.setframerate(22050)
+                        audio.writeframes(b'\x00\x00' * 100)
+            with patch('install_piper.download_asset') as download:
+                result = install_piper.install(data, 'de', fake_run, lambda *_: None, voice_id='de_kerstin')
+            self.assertEqual(result['piper_model'], settings['piper_model'])
+            downloaded_names = [call.args[0] for call in download.call_args_list]
+            self.assertEqual(downloaded_names, ['de_DE-kerstin-low.onnx', 'de_DE-kerstin-low.onnx.json'])
 
     def test_qwen_and_custom_piper_only_for_their_languages(self):
         with patch('reader.voice_is_available', return_value=True):

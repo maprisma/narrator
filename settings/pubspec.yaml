@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.3.2+7
+version: 1.4.0+8
 
 environment:
   sdk: ^3.13.7
@@ -35,15 +35,16 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   file_selector: ^1.1.0
+  path: ^1.9.1
   maprisma_core_kit:
     git:
       url: https://github.com/maprisma/maprisma-kit.git
-      ref: 39c68c8b9dba8d0cc1aa7b3703832ce8f67dc85e # v0.1.0
+      ref: 3e07e953e3f401237ac02f86c88d546d74f81d1e # v0.3.1
       path: packages/maprisma_core_kit
   maprisma_ui:
     git:
       url: https://github.com/maprisma/maprisma-kit.git
-      ref: 39c68c8b9dba8d0cc1aa7b3703832ce8f67dc85e # v0.1.0
+      ref: 3e07e953e3f401237ac02f86c88d546d74f81d1e # v0.3.1
       path: packages/maprisma_ui
 
 dev_dependencies:

@@ -136,15 +136,22 @@ def install_launcher(backup):
     desktop.write_text(template)
 
 
-def install(language, backend_only=False, engine=None, ocr_language=None, translator=None):
+def install(language, backend_only=False, engine=None, ocr_language=None, translator=None, variant=None, voice=None):
     """Set up the reader: OCR data for `ocr_language` (default: `language`) and a voice for `language`."""
     if not languages.valid(language) or not languages.valid(ocr_language or language):
         raise ValueError(tr('Choose a supported language'))
+    if variant is not None and variant not in languages.KOKORO_VARIANTS:
+        raise ValueError(tr('Invalid setup option'))
     if engine is None and language not in languages.KOKORO:
         engine = 'piper'  # Kokoro has no voice for this language; Piper does.
         backend_only = True
     if engine == 'piper' and language not in languages.PIPER:
         raise ValueError(tr('Piper has no voice for this language; use Kokoro'))
+    if voice is not None:
+        try:
+            languages.piper_voice_spec(language, voice)
+        except ValueError:
+            raise ValueError(tr('Invalid setup option'))
     DATA.mkdir(parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
     lock = os.open(DATA / 'setup.lock', flags, 0o600)
@@ -229,12 +236,18 @@ Environment=PYTHONDONTWRITEBYTECODE=1
         install_launcher(backup)
         if not backend_only:
             report(tr('Installing selected Kokoro voice…'), 'voice')
-            run([python, app / 'install_kokoro.py', '--language', language], stream=True)
+            cmd = [python, app / 'install_kokoro.py', '--language', language]
+            if variant:
+                cmd.extend(['--variant', variant])
+            run(cmd, stream=True)
         run(['systemctl', '--user', 'daemon-reload'])
         run(['systemctl', '--user', 'start', 'ocrvox.service'])
         if engine == 'piper':
             from install_piper import install as install_voice
-            install_voice(DATA, language, run, report)
+            if voice:
+                install_voice(DATA, language, run, report, voice_id=voice)
+            else:
+                install_voice(DATA, language, run, report)
         if translator == 'nllb':
             report(tr('Installing offline translator (about 1.4 GB)…'), 'translator')
             run([python, app / 'install_nllb.py'], stream=True)
@@ -255,9 +268,11 @@ if __name__ == '__main__':
     parser.add_argument('--engine', choices=('piper',))
     parser.add_argument('--ocr-language', choices=sorted(languages.LANGUAGES))
     parser.add_argument('--translator', choices=('nllb',))
+    parser.add_argument('--variant', choices=sorted(languages.KOKORO_VARIANTS))
+    parser.add_argument('--voice')
     options = parser.parse_args()
     try:
-        install(options.language, options.backend_only or options.engine is not None, options.engine, options.ocr_language, options.translator)
+        install(options.language, options.backend_only or options.engine is not None, options.engine, options.ocr_language, options.translator, variant=options.variant, voice=options.voice)
     except Exception as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

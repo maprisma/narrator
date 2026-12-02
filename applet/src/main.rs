@@ -481,6 +481,24 @@ impl Narrator {
         .spacing(8);
 
         let mut top = column![header, controls].spacing(12);
+        if self.reading {
+            let page_controls = row![
+                control(
+                    "go-previous-symbolic",
+                    tr("Previous page"),
+                    json!({"command": "prev-page"}),
+                    self.reading
+                ),
+                control(
+                    "go-next-symbolic",
+                    tr("Next page"),
+                    json!({"command": "next-page"}),
+                    self.reading
+                ),
+            ]
+            .spacing(8);
+            top = top.push(page_controls);
+        }
         if let Some(step) = loaded.then(|| next_step(state)).flatten() {
             let mut block =
                 column![text::caption(step.text).class(theme::Text::Custom(dim_text))].spacing(8);

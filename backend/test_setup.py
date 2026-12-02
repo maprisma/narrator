@@ -38,6 +38,24 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(piper.call_args.args[1], 'nl')
             self.assertFalse(any('install_kokoro.py' in str(c.args[0]) for c in run.call_args_list))
 
+    def test_setup_forwards_kokoro_variant_and_piper_voice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder); data = base / 'data'; source = base / 'source'
+            (source / 'reader').mkdir(parents=True)
+            with patch.object(setup, 'DATA', data), patch.object(setup, 'UNIT', base / 'ocrvox.service'), patch.object(setup, 'ROOT', source), patch.object(setup, 'missing_packages', return_value=[]), patch.object(setup, 'runtime_ready', return_value=True), patch.object(setup, 'report'), patch.object(setup, 'install_launcher'), patch.object(setup, 'run') as run:
+                setup.install('en', variant='fp16')
+            kokoro_cmds = [c.args[0] for c in run.call_args_list if 'install_kokoro.py' in str(c.args[0])]
+            self.assertEqual(len(kokoro_cmds), 1)
+            self.assertEqual(kokoro_cmds[0][-4:], ['--language', 'en', '--variant', 'fp16'])
+            with patch.object(setup, 'DATA', data), patch.object(setup, 'UNIT', base / 'ocrvox.service'), patch.object(setup, 'ROOT', source), patch.object(setup, 'missing_packages', return_value=[]), patch.object(setup, 'runtime_ready', return_value=True), patch.object(setup, 'report'), patch.object(setup, 'install_launcher'), patch.object(setup, 'run'), patch('install_piper.install') as piper:
+                setup.install('de', backend_only=True, engine='piper', voice='de_kerstin')
+            piper.assert_called_once()
+            self.assertEqual(piper.call_args.kwargs.get('voice_id'), 'de_kerstin')
+        with self.assertRaises(ValueError):
+            setup.install('en', variant='unknown')
+        with self.assertRaises(ValueError):
+            setup.install('en', backend_only=True, engine='piper', voice='de_kerstin')
+
     def test_without_pacman_setup_names_the_packages_instead(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)

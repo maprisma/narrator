@@ -11,7 +11,7 @@ import tempfile
 import sys
 import urllib.request
 from install_kokoro import ASSETS, download_asset, valid_asset, write_launcher
-from languages import KOKORO, kokoro_family
+from languages import KOKORO, KOKORO_VARIANTS, kokoro_family
 
 FOLDER = Path.home() / '.local/share/kindle-reader/kokoro'
 ACTIVE = FOLDER / 'active-models.json'
@@ -39,18 +39,54 @@ def active_models():
         return {}
 
 
+def _variant_for_filename(filename):
+    for key, info in KOKORO_VARIANTS.items():
+        if info['assets'][0][0] == filename:
+            return key
+    return None
+
+
 def model_paths(language):
     language = kokoro_family(language)
     record = active_models().get(language)
-    names = [asset[0] for asset in ASSETS[language]]
+    default_names = [asset[0] for asset in ASSETS[language]]
     if isinstance(record, dict):
-        folder = (FOLDER / str(record.get('folder', ''))).resolve()
-        if folder.is_relative_to((FOLDER / 'versions').resolve()) and all((folder / name).is_file() for name in names):
-            return [folder / name for name in names]
-    return [FOLDER / name for name in names]
+        variant = record.get('variant')
+        if language == 'en' and variant in KOKORO_VARIANTS:
+            names = [asset[0] for asset in KOKORO_VARIANTS[variant]['assets']]
+        else:
+            names = default_names
+        rel = str(record.get('folder', ''))
+        if rel in ('', '.'):
+            if all((FOLDER / name).is_file() for name in names):
+                return [FOLDER / name for name in names]
+        else:
+            folder = (FOLDER / rel).resolve()
+            if folder.is_relative_to((FOLDER / 'versions').resolve()) and all((folder / name).is_file() for name in names):
+                return [folder / name for name in names]
+    if language == 'en' and not all((FOLDER / name).is_file() for name in default_names):
+        for key in ('fp16', 'int8'):
+            names = [asset[0] for asset in KOKORO_VARIANTS[key]['assets']]
+            if all((FOLDER / name).is_file() for name in names):
+                return [FOLDER / name for name in names]
+    return [FOLDER / name for name in default_names]
 
 
-def upstream(language):
+def installed_variant(language):
+    """Return 'full', 'fp16', 'int8', or None depending on the installed Kokoro files."""
+    language = kokoro_family(language)
+    paths = model_paths(language)
+    try:
+        if not all(path.is_file() and path.stat().st_size > 0 for path in paths):
+            return None
+    except OSError:
+        return None
+    if language == 'de':
+        return 'full'
+    return _variant_for_filename(paths[0].name)
+
+
+def upstream(language, variant=None):
     expected = [a[0] for a in ASSETS[language]]
     if language == 'de':
         data = metadata(HF)
@@ -67,31 +103,49 @@ def upstream(language):
         return revision, assets
     if language != 'en':
         raise ValueError('Choose German or English')
+    if variant is not None:
+        if variant not in KOKORO_VARIANTS:
+            raise ValueError('Unsupported Kokoro model variant')
+        chosen_variant = variant
+    else:
+        active_var = active_models().get('en', {}).get('variant')
+        chosen_variant = active_var if active_var in KOKORO_VARIANTS else 'full'
+    target_assets = KOKORO_VARIANTS[chosen_variant]['assets']
+    expected = [a[0] for a in target_assets]
     releases = metadata(GH + '?per_page=100')
     if not isinstance(releases, list):
         raise ValueError('Invalid release metadata')
-    supported = []
-    for release in releases:
-        match = re.fullmatch(r'model-files-v1\.(\d+)', str(release.get('tag_name', '')))
-        names = {a.get('name') for a in release.get('assets', [])}
-        if match and not release.get('draft') and not release.get('prerelease') and set(expected) <= names:
-            supported.append((int(match[1]), release))
+    def find_supported(asset_names):
+        found = []
+        for release in releases:
+            match = re.fullmatch(r'model-files-v1\.(\d+)', str(release.get('tag_name', '')))
+            names = {a.get('name') for a in release.get('assets', [])}
+            if match and not release.get('draft') and not release.get('prerelease') and set(asset_names) <= names:
+                found.append((int(match[1]), release))
+        return found
+    supported = find_supported(expected)
+    if not supported and chosen_variant != 'full':
+        target_assets = ASSETS['en']
+        expected = [a[0] for a in target_assets]
+        supported = find_supported(expected)
     data = max(supported, key=lambda item: item[0])[1] if supported else metadata(GH + '/tags/model-files-v1.0')
     installed_revision = active_models().get('en', {}).get('revision', '')
     installed_match = re.fullmatch(r'model-files-v1\.(\d+)', installed_revision)
     remote_match = re.fullmatch(r'model-files-v1\.(\d+)', str(data.get('tag_name', '')))
     if installed_match and remote_match and int(installed_match[1]) > int(remote_match[1]):
-        data = metadata(GH + '/tags/' + installed_revision)
+        candidate = metadata(GH + '/tags/' + installed_revision)
+        if set(expected) <= {a.get('name') for a in candidate.get('assets', [])}:
+            data = candidate
     revision = data['tag_name']
     if not re.fullmatch(r'model-files-v1\.\d+', revision):
         raise ValueError('Unsupported model release')
     files = {a['name']: a for a in data.get('assets', [])}
     assets = []
-    for name, _, pinned_digest in ASSETS['en']:
+    for name, _, pinned_digest in target_assets:
         asset = files[name]
         digest = str(asset.get('digest') or '').removeprefix('sha256:')
         if not HEX.fullmatch(digest):
-            if revision == 'model-files-v1.0' and (asset.get('id'), asset.get('updated_at')) == PINNED_GH[name]:
+            if revision == 'model-files-v1.0' and name in PINNED_GH and (asset.get('id'), asset.get('updated_at')) == PINNED_GH[name]:
                 digest = pinned_digest
             else:
                 raise ValueError('Upstream has no verified checksum for ' + name)
@@ -101,9 +155,9 @@ def upstream(language):
     return revision, assets
 
 
-def check(language):
+def check(language, variant=None):
     language = kokoro_family(language)
-    revision, assets = upstream(language)
+    revision, assets = upstream(language, variant=variant) if variant is not None else upstream(language)
     installed = model_paths(language)
     available = not all(valid_asset(path, asset[2]) for path, asset in zip(installed, assets))
     return dict(language=language, revision=revision, available=available,
@@ -122,9 +176,9 @@ def atomic_json(path, value):
         Path(temporary).unlink(missing_ok=True)
 
 
-def update(language, progress=None):
+def update(language, progress=None, variant=None):
     language = kokoro_family(language)
-    revision, assets = upstream(language)
+    revision, assets = upstream(language, variant=variant) if variant is not None else upstream(language)
     identifier = hashlib.sha256(''.join(a[2] for a in assets).encode()).hexdigest()[:20]
     destination = FOLDER / 'versions' / (language + '-' + identifier)
     destination.mkdir(parents=True, exist_ok=True)
@@ -147,8 +201,11 @@ def update(language, progress=None):
             raise ValueError('Downloaded model pair failed the speech test')
         del model
     state = active_models()
-    state[language] = dict(folder=str(destination.relative_to(FOLDER)), revision=revision,
-                           digests={a[0]: a[2] for a in assets})
+    entry = dict(folder=str(destination.relative_to(FOLDER)), revision=revision,
+                 digests={a[0]: a[2] for a in assets})
+    if language == 'en':
+        entry['variant'] = _variant_for_filename(assets[0][0]) or 'full'
+    state[language] = entry
     write_launcher()
     atomic_json(ACTIVE, state)
     report('Model update installed')
@@ -159,11 +216,12 @@ if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument('--language', choices=sorted(KOKORO), required=True)
+    parser.add_argument('--variant', choices=sorted(KOKORO_VARIANTS))
     parser.add_argument('--update', action='store_true')
     parser.add_argument('--progress')
     args = parser.parse_args()
     try:
-        result = update(args.language, args.progress) if args.update else check(args.language)
+        result = update(args.language, args.progress, variant=args.variant) if args.update else check(args.language, variant=args.variant)
         print(json.dumps(result))
     except Exception as error:
         print(str(error), file=sys.stderr)

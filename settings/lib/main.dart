@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:maprisma_ui/window_style.dart';
 
 import 'app_theme.dart';
+import 'ask_ai.dart';
 import 'bridge.dart';
 import 'desktop_look.dart';
 import 'desktop_theme.dart';
@@ -47,6 +48,7 @@ class SettingsApp extends StatefulWidget {
     this.desktopTheme,
     this.lookWatcher,
     this.onClose,
+    this.askRunner,
   });
 
   final Bridge bridge;
@@ -59,6 +61,9 @@ class SettingsApp extends StatefulWidget {
   /// Esc with nothing open: closes the window like its close button (reading goes on: the
   /// reader is its own service). Null: [appWindow]'s close.
   final VoidCallback? onClose;
+
+  /// Injectable Ask AI & local LLM runner (tests pass [FakeNarratorAskRunner]).
+  final NarratorAskRunner? askRunner;
 
   @override
   State<SettingsApp> createState() => _SettingsAppState();
@@ -180,7 +185,14 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
                 },
                 home: EscapeCloses(
                   onClose: widget.onClose ?? appWindow.close,
-                  child: SettingsPage(bridge: widget.bridge),
+                  child: SettingsPage(
+                    bridge: widget.bridge,
+                    askRunner:
+                        widget.askRunner ??
+                        (widget.lookWatcher != null
+                            ? null
+                            : FakeNarratorAskRunner(helpers: const [])),
+                  ),
                 ),
               );
             },

@@ -495,3 +495,360 @@ class PageLatencyTests(unittest.TestCase):
         timer.assert_not_called()
         subject.pump_pipeline.assert_called_once()
         self.assertEqual(subject.last_text,text)
+
+
+class KindleAndDesktopTests(unittest.TestCase):
+    def test_kde_braced_uuid_accepted_in_do_page_turn(self):
+        from reader import Reader
+        uuid = '{12345678-9abc-def0-1234-56789abcdef0}'
+        subject = SimpleNamespace(enabled=True, paused=False, epoch=1, target=uuid,
+            pdf_keys=lambda: None, update=Mock(), page_turn_sent=Mock(), turn_retries=0)
+        with patch('reader.Task') as task:
+            Reader.do_page_turn(subject)
+        task.assert_called_once()
+        self.assertEqual(task.call_args.args[1][-3:], ['send-key', uuid, 'Right'])
+        self.assertTrue(subject.turning_in_flight)
+
+        # Injection attempt is still rejected.
+        bad = SimpleNamespace(enabled=True, paused=False, epoch=1, target='{bad;rm -rf /}',
+            pdf_keys=lambda: None, update=Mock(), page_turn_sent=Mock(), turn_retries=0)
+        with patch('reader.Task') as task:
+            Reader.do_page_turn(bad)
+        task.assert_not_called()
+        bad.update.assert_called_once_with('Waiting for the reading window')
+
+    def test_escalating_three_step_kindle_page_turn(self):
+        from reader import Reader
+        subject = SimpleNamespace(enabled=True, paused=False, epoch=1, target='0xabc',
+            pdf_keys=lambda: None, update=Mock(), page_turn_sent=Mock(),
+            turn_retries=0, turning_in_flight=False)
+        with patch('reader.Task') as task:
+            Reader.do_page_turn(subject)
+            self.assertEqual(task.call_args.args[1][-3:], ['send-key', '0xabc', 'Right'])
+            # In-flight guard blocks overlapping do_page_turn and scan.
+            Reader.do_page_turn(subject)
+            self.assertEqual(task.call_count, 1)
+
+            subject.turning_in_flight = False
+            subject.turn_retries = 1
+            Reader.do_page_turn(subject)
+            self.assertEqual(task.call_args.args[1][-3:], ['send-key', '0xabc', 'Next'])
+
+            subject.turning_in_flight = False
+            subject.turn_retries = 2
+            Reader.do_page_turn(subject)
+            self.assertEqual(task.call_args.args[1][-3:], ['send-key-focused', '0xabc', 'Right'])
+
+    def test_scan_skips_while_turning_in_flight(self):
+        from reader import Reader
+        subject = SimpleNamespace(enabled=True, paused=False, scanning=False,
+            turning_in_flight=True, menu=Mock(), settings={'follow': True},
+            last_text='Old', got_window=Mock(), target='0x123')
+        subject.menu.isVisible.return_value = False
+        with patch('reader.Task') as task:
+            Reader.scan(subject)
+        task.assert_not_called()
+
+    def test_persistent_send_key_failure_caps_retries_and_calls_missed(self):
+        from reader import Reader
+        subject = SimpleNamespace(enabled=True, paused=False, turn_retries=0,
+            turning_in_flight=True, update=Mock(), page_turn_missed=Mock())
+        Reader.page_turn_sent(subject, 1, '', 'not on screen')
+        self.assertFalse(subject.turning_in_flight)
+        self.assertEqual(subject.turn_retries, 1)
+        subject.update.assert_called_once_with('Waiting for the reading window')
+        subject.page_turn_missed.assert_not_called()
+
+        # on_page_finished from 'Waiting for the reading window' must preserve turn_retries.
+        subject.status = 'Waiting for the reading window'
+        subject.settings = {'auto_page_turn': True}
+        subject.is_kindle_target = lambda: True
+        subject.pdf_keys = lambda: None
+        subject.epoch = 1
+        subject.tasks = set()
+        subject.speech_tasks = set()
+        subject.do_page_turn = Mock()
+        with patch('reader.QTimer.singleShot'):
+            Reader.on_page_finished(subject)
+        self.assertEqual(subject.turn_retries, 1)
+
+        # Second failure hits retry cap and calls page_turn_missed instead of looping forever.
+        Reader.page_turn_sent(subject, 1, '', 'still not on screen')
+        subject.page_turn_missed.assert_called_once()
+
+    def test_is_kindle_window_detection_and_exclusions(self):
+        from reader import is_kindle_window
+        self.assertTrue(is_kindle_window('My Book', 'chrome-klmgdcdnnefbfkpmkcmocagbihobefnh-Default'))
+        self.assertTrue(is_kindle_window('My Book', 'chrome-read.amazon.de__-Default'))
+        self.assertTrue(is_kindle_window('read.amazon.com/kindle-library - Chromium', 'chromium'))
+        self.assertTrue(is_kindle_window('Kindle Cloud Reader — Firefox', 'firefox'))
+        self.assertTrue(is_kindle_window('Dune', 'kindle.exe'))
+        self.assertTrue(is_kindle_window('Kindle', 'Kindle'))
+        # Never glue title + cls together.
+        self.assertFalse(is_kindle_window('kind', 'le'))
+        # Exclude terminals, editors, IDEs, and Maprisma Narrator even when title mentions Kindle.
+        for cls in ('alacritty', 'Alacritty', 'kitty', 'ghostty', 'com.mitchellh.ghostty',
+                    'foot', 'wezterm', 'konsole', 'org.kde.konsole', 'code', 'cursor',
+                    'zed', 'dev.zed.Zed', 'nvim', 'vim', 'emacs', 'obsidian',
+                    'maprisma-narrator', 'com.maprisma.Narrator'):
+            self.assertFalse(is_kindle_window('kindle-reader — editing', cls), cls)
+
+    def test_kindle_area_clears_custom_area_and_ignores_hidden_windows(self):
+        import json
+        from reader import Reader
+        subject = SimpleNamespace(
+            custom_area=(200, 180, 700, 640),
+            settings={'kindle_area': None},
+            target='', target_title='', target_class='',
+            enabled=True, save=Mock(), update=Mock(), read_again=Mock(),
+            is_kindle_target=lambda: False)
+        clients = [
+            # Hidden Kindle on another workspace at the same coordinates must be ignored.
+            {'address': '0xhid', 'title': 'Kindle', 'class': 'Kindle',
+             'at': [0, 0], 'size': [1000, 800], 'shown': False},
+            # Visible Kindle window on current workspace.
+            {'address': '0xvis', 'title': 'My Book', 'class': 'chrome-read.amazon.de__-Default',
+             'at': [100, 100], 'size': [1000, 800], 'shown': True},
+        ]
+        with patch('reader.desktop_notify'):
+            Reader.apply_selected_area(subject, 200, 180, 700, 640, json.dumps(clients))
+        self.assertEqual(subject.settings['kindle_area'], [0.1, 0.1, 0.7, 0.8])
+        # Cleared so got_window uses window-relative kindle_area + capture-window.
+        self.assertIsNone(subject.custom_area)
+        subject.save.assert_called_once()
+        subject.read_again.assert_called_once()
+
+    def test_kindle_uses_psm3_and_non_kindle_uses_psm6(self):
+        import hashlib
+        from reader import Reader
+        digest = hashlib.sha256(b'spread').digest()
+        kindle = SimpleNamespace(scanning=True, image_candidate=digest, ocr_image=None,
+            epoch=1, scan=Mock(), settings={'language': 'en'}, recognized=Mock(),
+            is_kindle_target=lambda: True)
+        with patch('reader.Path.read_bytes', return_value=b'spread'), patch('reader.Task') as task:
+            Reader.prepared(kindle, 0, '', '')
+        args = task.call_args.args[1]
+        self.assertEqual(args[args.index('--psm') + 1], '3')
+
+        other = SimpleNamespace(scanning=True, image_candidate=digest, ocr_image=None,
+            epoch=1, scan=Mock(), settings={'language': 'en'}, recognized=Mock(),
+            is_kindle_target=lambda: False)
+        with patch('reader.Path.read_bytes', return_value=b'spread'), patch('reader.Task') as task:
+            Reader.prepared(other, 0, '', '')
+        args = task.call_args.args[1]
+        self.assertEqual(args[args.index('--psm') + 1], '6')
+
+    def test_multilingual_kindle_footer_stripping(self):
+        cases = [
+            'Hallo Welt.\nPosition 123 von 4567',
+            'Hallo Welt.\nSeite 12 von 300',
+            'Hallo Welt.\nNoch 8 Min. im Kapitel',
+            'Hallo Welt.\nLocation 420 of 3500',
+            'Hallo Welt.\nLoc 420 of 3500',
+            'Hallo Welt.\nPage 12 of 250',
+            'Hallo Welt.\n5 mins left in chapter',
+            'Hallo Welt.\n1 min left in chapter',
+            'Hallo Welt.\nLearning reading speed',
+            'Hallo Welt.\nEmplacement 420 sur 3500',
+            'Hallo Welt.\nPage 12 sur 250',
+            'Hallo Welt.\nPosición 420 de 3500',
+            'Hallo Welt.\nPágina 12 de 250',
+            'Hallo Welt.\n42%',
+        ]
+        for raw in cases:
+            self.assertEqual(clean_text(raw), 'Hallo Welt.', raw)
+        # Keep real prose lines intact.
+        self.assertEqual(clean_text('Only 42% of readers knew this.'), 'Only 42% of readers knew this.')
+
+    def test_continuous_animation_proceeds_to_ocr_after_1_5s(self):
+        import time
+        from reader import Reader
+        subject = SimpleNamespace(scanning=True, image_candidate=b'frame1', ocr_image=b'old',
+            epoch=1, scan=Mock(), settings={'language': 'en'}, recognized=Mock(),
+            status='Turning to next page…', page_turned_at=time.monotonic() - 1.6,
+            turn_unstable_since=time.monotonic() - 1.6, is_kindle_target=lambda: True)
+        with patch('reader.Path.read_bytes', return_value=b'frame2'), patch('reader.Task') as task:
+            Reader.prepared(subject, 0, '', '')
+        task.assert_called_once()
+        self.assertTrue(subject.capture_stable)
+        self.assertIsNone(subject.turn_unstable_since)
+
+    def test_same_text_short_heading_jitter_and_page_turned(self):
+        from reader import Reader
+        # Steady-state 1-char OCR jitter on short heading counts as same_text.
+        self.assertTrue(same_text('Chapter 4', 'Chapter 4.'))
+        self.assertTrue(same_text('Prologue', 'Pro1ogue'))
+        # Different chapter numbers must NOT be treated as the same.
+        self.assertFalse(same_text('Chapter 4', 'Chapter 5'))
+
+        # After a Kindle page turn, "Chapter 10" -> "Chapter 11" is read as a new page.
+        subject = SimpleNamespace(scanning=True, last_text='Chapter 10', candidate='',
+            status='Turning to next page…', page_turned_at=1.0, pdf_turned_at=None,
+            capture_stable=True, image_candidate=b'new', ocr_image=b'old',
+            is_speaking=lambda: False, stop_speech=Mock(), settings={'highlight': False},
+            pump_pipeline=Mock(), update=Mock())
+        with patch('reader.Path.read_text'), patch('reader.visible_ocr', return_value=('Chapter 11', '')):
+            Reader.recognized(subject, 0, '', '')
+        subject.pump_pipeline.assert_called_once()
+        self.assertEqual(subject.last_text, 'Chapter 11')
+
+    def test_not_books_includes_panels_and_launchers(self):
+        from reader import NOT_BOOKS
+        for cls in ('plasmashell', 'krunner', 'waybar', 'wofi', 'rofi', 'vicinae', 'maprisma-launcher'):
+            self.assertIn(cls, NOT_BOOKS)
+
+    def test_reread_next_prev_and_kokoro_update_language_in_answer(self):
+        import json
+        from reader import Reader
+        class FakeClient:
+            def __init__(self, req):
+                self.line = (json.dumps(req) + '\n').encode()
+                self.out = []
+            def readLine(self):
+                return self.line
+            def write(self, data):
+                self.out.append(json.loads(data))
+            def flush(self):
+                pass
+
+        def make_subject():
+            return SimpleNamespace(
+                enabled=True, paused=False, status='Reading', custom_area=None,
+                testing_voice=False, kokoro_checking=False, kokoro_updates={},
+                settings={'language': 'de', 'translate_to': 'en', 'voice': 'kokoro-heart',
+                          'provider': 'Local', 'audio_output': 'auto'},
+                probed_settings={}, probed_voices=[], online_token='', online_models=[],
+                models_loading=False, installing_kokoro=False, kokoro_install_status=lambda: '',
+                translator_install_status=lambda: '', translator_models=[],
+                translator_models_loading=False, installing_translator=False,
+                translation_worker=SimpleNamespace(pending=None), translator_token='',
+                readiness_checks=lambda: [], target_title='Book', queue=[], speech_tasks=set(),
+                read_again=Mock(), turn_page_manual=Mock(),
+                check_kokoro_updates=Mock(), install_kokoro=Mock())
+
+        subj = make_subject()
+        with patch('reader.engine_ready', return_value=False), \
+             patch('reader.outputs', return_value=[]), \
+             patch('reader.voice_is_available', return_value=False), \
+             patch('reader.available_voices', return_value={}), \
+             patch('reader.nllb_ready', return_value=False):
+            c = FakeClient({'command': 'reread'})
+            Reader.answer(subj, c)
+            subj.read_again.assert_called_once_with()
+            self.assertEqual([p['id'] for p in c.out[0]['kokoro_packs']], ['de', 'en'])
+            piper_ids = [v['id'] for v in c.out[0]['piper_voices']]
+            self.assertIn('de_kerstin', piper_ids)
+            self.assertIn('de_eva_k', piper_ids)
+
+            Reader.answer(subj, FakeClient({'command': 'next-page'}))
+            subj.turn_page_manual.assert_called_with('next')
+
+            Reader.answer(subj, FakeClient({'command': 'prev-page'}))
+            subj.turn_page_manual.assert_called_with('prev')
+
+            Reader.answer(subj, FakeClient({'command': 'check-kokoro-updates'}))
+            subj.check_kokoro_updates.assert_called_with('en')
+
+            Reader.answer(subj, FakeClient({'command': 'update-kokoro'}))
+            subj.check_kokoro_updates.assert_called_with('en', update=True)
+
+            Reader.answer(subj, FakeClient({'command': 'install-kokoro', 'language': 'en', 'variant': 'fp16'}))
+            subj.install_kokoro.assert_called_with('en', variant='fp16')
+
+    def test_turn_page_manual_fallback_and_rescan(self):
+        from reader import Reader
+        subject = SimpleNamespace(
+            enabled=True, paused=False, epoch=3, target='0x123',
+            pdf_keys=lambda: None, stop_speech=Mock(), update=Mock(), scan=Mock(),
+            set_enabled=Mock())
+        tasks = []
+        def fake_task(owner, args, done, timeout=0):
+            tasks.append((args, done))
+            return Mock()
+        with patch('reader.Task', side_effect=fake_task), patch('reader.QTimer.singleShot') as timer:
+            Reader.turn_page_manual(subject, 'next')
+            self.assertEqual(tasks[0][0][-3:], ['send-key', '0x123', 'Right'])
+            # Simulate send-key failure -> falls back to send-key-focused.
+            tasks[0][1](1, '', 'ignored')
+            self.assertEqual(tasks[1][0][-3:], ['send-key-focused', '0x123', 'Right'])
+            # Simulate focused success -> clears turning_in_flight and schedules 250ms rescan.
+            tasks[1][1](0, '', '')
+        self.assertFalse(subject.turning_in_flight)
+        self.assertIsNotNone(subject.page_turned_at)
+        timer.assert_called_once()
+        self.assertEqual(timer.call_args.args[0], 250)
+
+    def test_install_kokoro_passes_variant_and_validates(self):
+        from reader import Reader
+        subject = SimpleNamespace(enabled=False, installing_kokoro=False, auto_configure=Mock())
+        with patch('reader.Task') as task:
+            Reader.install_kokoro(subject, 'en', variant='int8')
+        args = task.call_args.args[1]
+        self.assertIn('--variant', args)
+        self.assertEqual(args[args.index('--variant') + 1], 'int8')
+        subject.installing_kokoro = False
+        with self.assertRaises(ValueError):
+            Reader.install_kokoro(subject, 'en', variant='bogus')
+
+    def test_extra_piper_and_custom_kokoro_voice_discovery(self):
+        import tempfile
+        from pathlib import Path
+        import reader
+        extra = {'de_kerstin': ('de/de_DE/kerstin/low/', 'de_DE-kerstin-low.onnx', 'a'*64, 'b'*64, 60)}
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / 'kokoro/voices').mkdir(parents=True)
+            custom_npz = data / 'kokoro/voices/my_narrator.npz'
+            custom_npz.write_bytes(b'npz-data')
+            with patch.object(reader.languages, 'PIPER_EXTRA', extra, create=True), \
+                 patch.object(reader, 'DATA', data), \
+                 patch('reader.engine_ready', side_effect=lambda s, e: e == 'piper' and 'de_DE-kerstin-low.onnx' in str(s.get('piper_model', ''))):
+                voices = reader.available_voices('de', {})
+                self.assertIn('piper-de_kerstin', voices)
+                custom = reader._custom_kokoro_voices()
+                self.assertIn('kokoro-custom-my_narrator', custom)
+
+    def test_bridge_commands_and_setup_forwarding(self):
+        import sys, tempfile
+        from pathlib import Path
+        backend_dir = str(Path(__file__).resolve().parent.parent)
+        if backend_dir not in sys.path:
+            sys.path.insert(0, backend_dir)
+        import bridge
+        for cmd in ('reread', 'next-page', 'prev-page', 'install-piper'):
+            self.assertIn(cmd, bridge.COMMANDS)
+        # install-piper spawns setup_backend.py --engine piper --voice de_kerstin
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(bridge, 'setup_state', return_value={'busy': False}), \
+             patch('bridge.subprocess.Popen') as popen, \
+             patch('bridge.DATA', Path(folder)):
+            res = bridge.request({'command': 'install-piper', 'language': 'de', 'voice': 'de_kerstin'})
+        self.assertTrue(res['setup_busy'])
+        argv = popen.call_args.args[0]
+        self.assertIn('--engine', argv)
+        self.assertIn('piper', argv)
+        self.assertIn('--voice', argv)
+        self.assertIn('de_kerstin', argv)
+        # setup forwards --variant
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(bridge, 'setup_state', return_value={'busy': False}), \
+             patch('bridge.subprocess.Popen') as popen, \
+             patch('bridge.DATA', Path(folder)):
+            bridge.request({'command': 'setup', 'language': 'en', 'variant': 'fp16'})
+        argv = popen.call_args.args[0]
+        self.assertIn('--variant', argv)
+        self.assertIn('fp16', argv)
+        # Reject invalid variant and invalid voice
+        with self.assertRaises(ValueError):
+            bridge.request({'command': 'setup', 'language': 'en', 'variant': 'bad'})
+        with self.assertRaises(ValueError):
+            bridge.request({'command': 'setup', 'language': 'de', 'voice': '--inject'})
+        with self.assertRaises(ValueError):
+            bridge.request({'command': 'install-kokoro', 'language': 'en', 'variant': 'bad'})
+
+    def test_cosmic_desktop_send_key_focused(self):
+        import cosmic_desktop
+        with patch.object(cosmic_desktop, 'call', return_value=True) as call:
+            rc = cosmic_desktop.main(['send-key-focused', '0x123', 'Right'])
+        self.assertEqual(rc, 0)
+        call.assert_called_once_with('SendKeyFocused', 'ss', '0x123', 'Right')

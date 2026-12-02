@@ -2,6 +2,7 @@
 from i18n import tr, trf
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -11,12 +12,15 @@ from pathlib import Path
 from setup_backend import DATA, ROOT, missing_packages, runtime_ready, setup_state, setup_pid
 import languages
 
-COMMANDS = {'status', 'on', 'off', 'toggle', 'read', 'pause', 'select-area', 'clear-area',
+COMMANDS = {'status', 'on', 'off', 'toggle', 'read', 'reread', 'next-page', 'prev-page',
+            'pause', 'select-area', 'clear-area',
             'configure', 'configure-token', 'online-models', 'install-kokoro',
-            'cancel-kokoro-install', 'setup', 'cancel-setup', 'test-voice',
+            'cancel-kokoro-install', 'install-piper', 'setup', 'cancel-setup', 'test-voice',
             'check-kokoro-updates', 'update-kokoro', 'test-provider', 'use-provider', 'probe-provider',
             'test-translation', 'translator-models', 'install-translator', 'cancel-translator-install',
             'configure-translator-token', 'paste'}
+KOKORO_VARIANTS = ('full', 'fp16', 'int8')
+VOICE_ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 PASTE_LIMIT = 8 * 1024
 PASTE_TYPES = ('text/plain;charset=utf-8', 'text/plain', 'UTF8_STRING', 'TEXT', 'STRING')
 
@@ -143,6 +147,13 @@ def request(payload):
         raise ValueError(tr('Unknown command'))
     if command == 'paste':
         return read_clipboard()
+    if command == 'install-kokoro':
+        variant = payload.get('variant')
+        if variant is not None and variant not in KOKORO_VARIANTS:
+            raise ValueError(tr('Invalid setup option'))
+    if command == 'install-piper':
+        payload = {**payload, 'command': 'setup', 'engine': 'piper'}
+        command = 'setup'
     setup = setup_state()
     if command == 'setup':
         language = payload.get('language', languages.default_language())
@@ -162,6 +173,12 @@ def request(payload):
         ocr_language = payload.get('ocr_language')
         if ocr_language is not None and not languages.valid(ocr_language):
             raise ValueError(tr('Choose a supported language'))
+        variant = payload.get('variant')
+        if variant is not None and variant not in KOKORO_VARIANTS:
+            raise ValueError(tr('Invalid setup option'))
+        voice = payload.get('voice')
+        if voice is not None and (not isinstance(voice, str) or not VOICE_ID_RE.fullmatch(voice)):
+            raise ValueError(tr('Invalid setup option'))
         if not setup.get('busy'):
             DATA.mkdir(parents=True, exist_ok=True)
             with (DATA / 'setup.log').open('a') as log:
@@ -174,6 +191,10 @@ def request(payload):
                     args.extend(['--ocr-language', ocr_language])
                 if translator:
                     args.extend(['--translator', translator])
+                if variant:
+                    args.extend(['--variant', variant])
+                if voice:
+                    args.extend(['--voice', voice])
                 subprocess.Popen(args,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
             return dict(setup_busy=True, setup_message=tr('Starting setup…'), enabled=False, settings={})

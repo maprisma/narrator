@@ -1,8 +1,6 @@
-// The settings window: what needs setting up, then Reading, Voice, Qwen voice, Speech server
-// and Translation (port of the GNOME extension's prefs.js). Every change goes to the reader at
-// once through the bridge; the state is polled every 1.5 s while the window is open.
-
-import 'i18n.dart';
+// The settings window: Language/Look, Status, Ask AI advisor, Reading, Voice (with Kokoro packs
+// & Piper voices), simplified Translation, and collapsible Advanced voice engines (Qwen + Speech
+// server). Every change goes to the reader at once through the bridge; state is polled every 1.5 s.
 
 import 'dart:async';
 import 'dart:io';
@@ -10,19 +8,25 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import 'ai_settings.dart';
 import 'app_look.dart';
-import 'app_theme.dart' show monoFont;
+import 'app_theme.dart';
+import 'ask_ai.dart';
+import 'ask_ai_view.dart';
 import 'bridge.dart';
+import 'i18n.dart';
 import 'look.dart';
 import 'skin.dart';
 import 'widgets.dart';
 
 const servers = [
   ('llama.cpp', 'http://127.0.0.1:8080/v1'),
-  ('LM Studio', 'http://127.0.0.1:1234/v1'),
   ('Ollama', 'http://127.0.0.1:11434/v1'),
+  ('LM Studio', 'http://127.0.0.1:1234/v1'),
 ];
-String get offline => tr('Offline translator (NLLB-200)');
+
+const _kokoroMultilingualCodes = ['en', 'es', 'fr', 'it', 'ja', 'pt', 'hi', 'zh'];
+
 // Qwen speaks with a llama.cpp TTS runner, two model files and a recording of the speaker.
 List<(String, String, String)> get qwenFiles => [
   (
@@ -42,6 +46,7 @@ List<(String, String, String)> get qwenFiles => [
     tr('A clear recording of the voice to speak with (.wav)'),
   ),
 ];
+
 const qwenLanguages = [
   'zh',
   'en',
@@ -54,6 +59,7 @@ const qwenLanguages = [
   'es',
   'it',
 ];
+
 List<(String, String, String)> get readingSwitches => [
   (
     'follow',
@@ -70,7 +76,9 @@ List<(String, String, String)> get readingSwitches => [
   (
     'auto_page_turn',
     tr('Turn Kindle and PDF pages after reading'),
-    tr('Stops at the end of the document'),
+    tr(
+      'Turns Kindle and PDF pages automatically; waits if a page needs a manual turn',
+    ),
   ),
 ];
 
@@ -88,9 +96,10 @@ List<Option> options(Object? list) => [
 ];
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.bridge});
+  const SettingsPage({super.key, required this.bridge, this.askRunner});
 
   final Bridge bridge;
+  final NarratorAskRunner? askRunner;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -101,17 +110,36 @@ class _SettingsPageState extends State<SettingsPage> {
   Timer? _timer;
   bool _polling = false;
 
+  late final NarratorAskRunner _askRunner =
+      widget.askRunner ?? SystemNarratorAskRunner();
+  List<NarratorAiHelper> _aiHelpers = const [];
+  String _sharedAiHelper = '';
+  bool _loadingAiHelpers = false;
+  List<DetectedLocalLlmServer> _detectedLocalServers = const [];
+  bool _probingLocalServers = false;
+
   String? _installLanguage;
+  String? _installEngine;
+  String? _installPiperVoice;
+  String _kokoroVariant = 'full';
+  bool _kokoroVariantInitialized = false;
+
   bool _serverFilled = false;
+  bool _translatorFilled = false;
   bool _translatorRememberFilled = false;
   bool _remember = false;
   bool _translatorRemember = false;
   String? _testedToken;
 
+  bool _advancedEnginesExpanded = false;
+  bool _advancedEnginesAutoChecked = false;
+
   final _endpoint = TextEditingController();
   final _model = TextEditingController();
   final _voiceId = TextEditingController();
   final _token = TextEditingController();
+  final _translatorEndpoint = TextEditingController();
+  final _translatorModel = TextEditingController();
   final _translatorToken = TextEditingController();
   final _qwenPaths = {
     for (final (key, _, _) in qwenFiles) key: TextEditingController(),
@@ -125,12 +153,16 @@ class _SettingsPageState extends State<SettingsPage> {
       _model,
       _voiceId,
       _token,
+      _translatorEndpoint,
+      _translatorModel,
       _translatorToken,
       ..._qwenPaths.values,
     ]) {
       c.addListener(_changed);
     }
     _refresh();
+    _refreshAiHelpers();
+    _probeLocalServers();
     _timer = Timer.periodic(
       const Duration(milliseconds: 1500),
       (_) => _refresh(),
@@ -140,11 +172,14 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _askRunner.cancel();
     for (final c in [
       _endpoint,
       _model,
       _voiceId,
       _token,
+      _translatorEndpoint,
+      _translatorModel,
       _translatorToken,
       ..._qwenPaths.values,
     ]) {
@@ -159,6 +194,40 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Json get _settings =>
       (_state['settings'] as Map?)?.cast<String, dynamic>() ?? {};
+
+  Future<void> _refreshAiHelpers() async {
+    if (_loadingAiHelpers) return;
+    setState(() => _loadingAiHelpers = true);
+    try {
+      final shared = _askRunner.readSharedHelperChoice();
+      final helpers = await _askRunner.discoverHelpers();
+      if (!mounted) return;
+      setState(() {
+        _sharedAiHelper = shared;
+        _aiHelpers = helpers;
+        _loadingAiHelpers = false;
+      });
+    } on Object {
+      if (!mounted) return;
+      setState(() => _loadingAiHelpers = false);
+    }
+  }
+
+  Future<void> _probeLocalServers() async {
+    if (_probingLocalServers) return;
+    setState(() => _probingLocalServers = true);
+    try {
+      final detected = await _askRunner.probeLocalServers();
+      if (!mounted) return;
+      setState(() {
+        _detectedLocalServers = detected;
+        _probingLocalServers = false;
+      });
+    } on Object {
+      if (!mounted) return;
+      setState(() => _probingLocalServers = false);
+    }
+  }
 
   Future<void> _send(Json payload) async {
     final state = await widget.bridge.request(payload);
@@ -193,10 +262,36 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _state = state;
       final settings = _settings;
+
+      if (!_kokoroVariantInitialized && state['kokoro_packs'] != null) {
+        final multiPack = _kokoroPack(state, 'en');
+        final v = multiPack?['active_variant'] ?? multiPack?['variant'];
+        if (v is String && kokoroValidVariants.contains(v)) {
+          _kokoroVariant = v;
+        }
+        _kokoroVariantInitialized = true;
+      }
+
+      if (!_advancedEnginesAutoChecked && state['settings'] != null) {
+        _advancedEnginesAutoChecked = true;
+        if (settings['provider'] == 'Online' ||
+            settings['voice'] == 'qwen-custom') {
+          _advancedEnginesExpanded = true;
+        }
+      }
+
       if (!_translatorRememberFilled && state['settings'] != null) {
         _translatorRememberFilled = true;
         _translatorRemember = truthy(settings['remember_translator_token']);
       }
+
+      if (!_translatorFilled && state['settings'] != null) {
+        _translatorFilled = true;
+        _translatorEndpoint.text =
+            settings['translator_endpoint'] as String? ?? servers.first.$2;
+        _translatorModel.text = settings['translator_model'] as String? ?? '';
+      }
+
       if (!_serverFilled && state['settings'] != null) {
         // The fields start from the server in use (or the last one tried) and are then the user's.
         _serverFilled = true;
@@ -251,7 +346,34 @@ class _SettingsPageState extends State<SettingsPage> {
     if (file != null) _qwenPaths[key]!.text = file.path;
   }
 
+  void _applyTranslatorEndpoint([String? overrideUrl, String? autoModel]) {
+    final url = (overrideUrl ?? _translatorEndpoint.text).trim();
+    if (url.isEmpty) return;
+    if (_translatorEndpoint.text != url) {
+      _translatorEndpoint.text = url;
+    }
+    final patch = <String, dynamic>{
+      'translator': 'llm',
+      'translator_endpoint': url,
+    };
+    if (autoModel != null && autoModel.isNotEmpty) {
+      _translatorModel.text = autoModel;
+      patch['translator_model'] = autoModel;
+    }
+    _configure(patch);
+    _send({'command': 'translator-models'});
+  }
+
+  void _applyTranslatorModel([String? overrideModel]) {
+    final model = (overrideModel ?? _translatorModel.text).trim();
+    if (_translatorModel.text != model) {
+      _translatorModel.text = model;
+    }
+    _configure({'translator': 'llm', 'translator_model': model});
+  }
+
   void _applyTranslatorToken() {
+    if (_translatorToken.text.isEmpty) return;
     _send({
       'command': 'configure-translator-token',
       'token': _translatorToken.text,
@@ -260,8 +382,63 @@ class _SettingsPageState extends State<SettingsPage> {
     _translatorToken.text = '';
   }
 
-  /// Settings › Corners and F12 saves a screenshot (look.dart; the applet reads them too).
-  List<Widget> _lookRows(BuildContext context) {
+  void _saveAi(void Function() write) {
+    try {
+      write();
+      setState(() {});
+    } on FileSystemException catch (error) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.osError?.message ?? error.message)),
+      );
+    }
+  }
+
+  Future<void> _runAiAction(NarratorAiAction action) async {
+    if (action.type == NarratorAiActionType.installTranslator &&
+        _settings['translator'] != 'nllb') {
+      await _send({
+        'command': 'configure',
+        'settings': {'translator': 'nllb'},
+      });
+    }
+    await _send(action.toBridgePayload());
+  }
+
+  /// Extracts a Kokoro pack entry (`'de'` or `'en'`) from `state['kokoro_packs']`
+  /// whether formatted as a Map keyed by pack ID or as a List of pack maps.
+  Map? _kokoroPack(Json state, String family) {
+    final packs = state['kokoro_packs'];
+    if (packs is Map) {
+      final entry = packs[family];
+      if (entry is Map) return entry;
+    } else if (packs is List) {
+      for (final item in packs.whereType<Map>()) {
+        final id = '${item['id'] ?? item['family'] ?? item['language'] ?? ''}';
+        if (id == family) return item;
+      }
+    }
+    return null;
+  }
+
+  /// Extracts Piper voice options for [language] from `state['piper_voices']`.
+  List<Option> _piperVoicesFor(Json state, String? language) {
+    if (language == null || language.isEmpty) return const [];
+    final raw = state['piper_voices'];
+    if (raw is Map) {
+      return options(raw[language]);
+    }
+    if (raw is List) {
+      return [
+        for (final item in raw.whereType<Map>())
+          if (item['language'] == language)
+            ('${item['value'] ?? item['id']}', '${item['label'] ?? item['name']}'),
+      ];
+    }
+    return const [];
+  }
+
+  /// Settings › App skin, Corners, F12 screenshot, and Ask AI mode.
+  List<Widget> _lookRows(BuildContext context, NarratorAiSettings aiConf) {
     final desktop = desktopLook.value.rounding;
     void save(void Function() write) {
       try {
@@ -312,6 +489,31 @@ class _SettingsPageState extends State<SettingsPage> {
         value: look.value.screenshotKey,
         onChanged: (on) => save(() => saveLook(screenshotKey: on)),
       ),
+      PrefRow(
+        title: tr('Ask AI'),
+        subtitle: tr(
+          'Voice advisor using your installed CLI AI helpers or local LLMs',
+        ),
+        suffixes: [
+          ChoiceButton(
+            title: tr('Ask AI'),
+            options: [
+              ('auto', tr('Automatic')),
+              ('on', tr('On')),
+              ('off', tr('Off')),
+            ],
+            value: aiConf.modeValue,
+            onPick: (value) {
+              final next = switch (value) {
+                'on' => true,
+                'off' => false,
+                _ => null,
+              };
+              _saveAi(() => saveAiSettings(enabled: next));
+            },
+          ),
+        ],
+      ),
     ];
   }
 
@@ -323,81 +525,98 @@ class _SettingsPageState extends State<SettingsPage> {
         state['backend_ready'] == true && !truthy(state['setup_busy']);
     final languages = options(state['languages']);
 
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: AppSpace.lg),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 720),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      PrefGroup(
-                        title: tr('Language'),
+    return ValueListenableBuilder<NarratorAiSettings>(
+      valueListenable: aiSettings,
+      builder: (context, aiConf, _) {
+        final readyHelpers = readyNarratorHelpers(_aiHelpers);
+        final showAskAi = aiEffective(aiConf.enabled, readyHelpers);
+        return Scaffold(
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: AppSpace.lg),
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpace.lg,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          PrefRow(
+                          PrefGroup(
                             title: tr('Language'),
-                            suffixes: [
-                              ChoiceButton(
+                            children: [
+                              PrefRow(
                                 title: tr('Language'),
-                                options: [
-                                  (
-                                    'auto',
-                                    trf('System ({0})', [
-                                      languageNames[systemLanguage(
-                                        Platform.environment,
-                                      )],
-                                    ]),
-                                  ),
-                                  ...languageNames.entries.map(
-                                    (e) => (e.key, e.value),
+                                suffixes: [
+                                  ChoiceButton(
+                                    title: tr('Language'),
+                                    options: [
+                                      (
+                                        'auto',
+                                        trf('System ({0})', [
+                                          languageNames[systemLanguage(
+                                            Platform.environment,
+                                          )],
+                                        ]),
+                                      ),
+                                      ...languageNames.entries.map(
+                                        (e) => (e.key, e.value),
+                                      ),
+                                    ],
+                                    value: interfaceLanguage.value,
+                                    onPick: (value) {
+                                      try {
+                                        setInterfaceLanguage(value);
+                                        setState(() {});
+                                      } on FileSystemException {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              tr(
+                                                'Could not save the language setting.',
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
                                   ),
                                 ],
-                                value: interfaceLanguage.value,
-                                onPick: (value) {
-                                  try {
-                                    setInterfaceLanguage(value);
-                                    setState(() {});
-                                  } on FileSystemException {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          tr(
-                                            'Could not save the language setting.',
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
                               ),
+                              ..._lookRows(context, aiConf),
                             ],
                           ),
-                          ..._lookRows(context),
+                          _statusGroup(state),
+                          if (showAskAi) _askAiGroup(state, aiConf),
+                          _readingGroup(state, settings, languages, ready),
+                          _voiceGroup(state, settings, languages, ready),
+                          _translationGroup(state, settings, languages, ready),
+                          _advancedEnginesGroup(
+                            state,
+                            settings,
+                            languages,
+                            ready,
+                          ),
                         ],
                       ),
-                      _statusGroup(state),
-                      _readingGroup(state, settings, languages, ready),
-                      _voiceGroup(state, settings, languages, ready),
-                      _qwenGroup(state, settings, languages, ready),
-                      _serverGroup(state, settings, ready),
-                      _translationGroup(state, settings, languages, ready),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
   Widget _statusGroup(Json state) {
+    final theme = Theme.of(context);
     final step = nextStep(state);
     final window = state['window'];
     final notices = state['notices'];
@@ -449,19 +668,51 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         if (step == null && ready && reading)
-          PrefRow(
-            title: tr('Book'),
-            subtitle: tr('Re-read this page or switch to the focused window'),
-            suffixes: [
-              OutlinedButton(
-                onPressed: () => _send({'command': 'reread'}),
-                child: Text(tr('Read again')),
-              ),
-              OutlinedButton(
-                onPressed: () => _send({'command': 'read'}),
-                child: Text(tr('Read active window')),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(tr('Book'), style: theme.textTheme.bodyMedium),
+                Text(
+                  tr('Re-read this page or switch to the focused window'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpace.sm),
+                Wrap(
+                  spacing: AppSpace.sm,
+                  runSpacing: AppSpace.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton.outlined(
+                      key: const ValueKey('prev-page-button'),
+                      tooltip: tr('Previous page'),
+                      icon: const Icon(Icons.chevron_left, size: 18),
+                      onPressed: () => _send({'command': 'prev-page'}),
+                    ),
+                    IconButton.outlined(
+                      key: const ValueKey('next-page-button'),
+                      tooltip: tr('Next page'),
+                      icon: const Icon(Icons.chevron_right, size: 18),
+                      onPressed: () => _send({'command': 'next-page'}),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _send({'command': 'reread'}),
+                      child: Text(tr('Read again')),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _send({'command': 'read'}),
+                      child: Text(tr('Read active window')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         if (notice != null)
           PrefRow(
@@ -471,6 +722,26 @@ class _SettingsPageState extends State<SettingsPage> {
             error: true,
           ),
       ],
+    );
+  }
+
+  Widget _askAiGroup(Json state, NarratorAiSettings aiConf) {
+    return AskAiCard(
+      runner: _askRunner,
+      helpers: _aiHelpers,
+      sharedHelperId: _sharedAiHelper,
+      settings: aiConf,
+      loadingHelpers: _loadingAiHelpers,
+      narratorState: state,
+      onSelectHelper: (helper) =>
+          _saveAi(() => saveAiSettings(helper: helper)),
+      onDismissTokenHintForever: () =>
+          _saveAi(() => saveAiSettings(tokenHint: false)),
+      onRefreshHelpers: () {
+        unawaited(_refreshAiHelpers());
+        unawaited(_probeLocalServers());
+      },
+      onRunAction: (action) => unawaited(_runAiAction(action)),
     );
   }
 
@@ -560,26 +831,73 @@ class _SettingsPageState extends State<SettingsPage> {
     List<Option> languages,
     bool ready,
   ) {
+    final theme = Theme.of(context);
+    final colors = stateColors(context);
     final online = settings['provider'] == 'Online';
     final voices = options(state['voices']);
-    final spoken = _speechLanguage();
-    final kokoro = (state['kokoro_languages'] as Map?) ?? {};
+    final kokoroLangs = (state['kokoro_languages'] as Map?) ?? {};
     final updates = (state['kokoro_updates'] as Map?) ?? {};
-    final update = (updates[spoken] as Map?) ?? {};
     final installing = truthy(state['installing_kokoro']);
     final checking = truthy(state['kokoro_checking']);
     final providerStatus = state['provider_status'];
-    final kokoroSubtitle = checking
-        ? tr('Checking the official Kokoro model sources…')
-        : installing
-        ? (truthy(providerStatus)
-              ? message('$providerStatus')
-              : tr('Updating the Kokoro model…'))
-        : (truthy(update['message'])
-              ? message('${update['message']}')
-              : tr(
-                  'Looks for newer verified models of this language\'s Kokoro voice',
-                ));
+
+    // Kokoro packs (from state['kokoro_packs'], falling back to state['kokoro_languages'])
+    final dePack = _kokoroPack(state, 'de');
+    final enPack = _kokoroPack(state, 'en');
+    final deInstalled = dePack != null
+        ? dePack['installed'] == true
+        : kokoroLangs['de'] == true;
+    final enInstalled = enPack != null
+        ? enPack['installed'] == true
+        : _kokoroMultilingualCodes.any((c) => kokoroLangs[c] == true);
+    final installedVariantRaw =
+        enPack?['active_variant'] ?? enPack?['variant'];
+    final installedVariant =
+        installedVariantRaw is String &&
+            kokoroValidVariants.contains(installedVariantRaw)
+        ? installedVariantRaw
+        : 'full';
+    final deUpdate = (updates['de'] as Map?) ?? {};
+    final enUpdate = (updates['en'] as Map?) ?? {};
+
+    final variantOptions = <Option>[
+      ('full', tr('Full · 353 MB')),
+      ('fp16', tr('Compact FP16 · 191 MB')),
+      ('int8', tr('Fast CPU INT8 · 142 MB')),
+    ];
+
+    // Install more voices (Piper & other languages)
+    final installLang = _installLanguage ?? settings['language'] as String?;
+    final supportsKokoro =
+        installLang != null && kokoroSupportedLanguages.contains(installLang);
+    final supportsPiper = installLang != null && installLang != 'ja';
+    final supportsBoth = supportsKokoro && supportsPiper;
+    final effectiveEngine = supportsBoth
+        ? (_installEngine == 'piper' ? 'piper' : 'kokoro')
+        : (supportsKokoro ? 'kokoro' : 'piper');
+    final piperVoices = effectiveEngine == 'piper'
+        ? _piperVoicesFor(state, installLang)
+        : const <Option>[];
+    final selectedPiperVoice = piperVoices.any((v) => v.$1 == _installPiperVoice)
+        ? _installPiperVoice
+        : (piperVoices.isNotEmpty ? piperVoices.first.$1 : null);
+
+    Widget installedBadge() => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: colors.ok.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(cornerSizes(context).pill),
+        border: Border.all(color: colors.ok.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        tr('Installed'),
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: colors.ok,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+
     return PrefGroup(
       title: tr('Voice'),
       children: [
@@ -622,63 +940,653 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        // Kokoro (or Piper where Kokoro has no voice) for any language, with its text recognition.
+
+        // Inline Kokoro download/update progress
+        if (installing)
+          PrefRow(
+            key: const ValueKey('kokoro-install-progress'),
+            title: tr('Installing Kokoro model…'),
+            subtitle: truthy(providerStatus)
+                ? message('$providerStatus')
+                : tr('Downloading verified model files…'),
+            suffixes: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              OutlinedButton(
+                onPressed: () => _send({'command': 'cancel-kokoro-install'}),
+                child: Text(tr('Cancel')),
+              ),
+            ],
+          ),
+
+        // Kokoro Pack 1: German Martin
         PrefRow(
-          title: tr('Install a voice'),
-          subtitle: tr('With text recognition for the language'),
+          key: const ValueKey('kokoro-pack-de'),
+          title: tr('Kokoro German'),
+          subtitle: deInstalled
+              ? (checking
+                    ? tr('Checking the official Kokoro model sources…')
+                    : (truthy(deUpdate['message'])
+                          ? message('${deUpdate['message']}')
+                          : tr('Martin · ~326 MB · Natural German voice')))
+              : tr('Martin · ~326 MB · Natural German voice'),
+          enabled: ready && !installing,
+          suffixes: [
+            if (deInstalled) ...[
+              installedBadge(),
+              TextButton(
+                onPressed: !checking && !truthy(state['enabled'])
+                    ? () => _send({
+                        'command': 'check-kokoro-updates',
+                        'language': 'de',
+                      })
+                    : null,
+                child: Text(tr('Check')),
+              ),
+              if (deUpdate['available'] == true)
+                FilledButton(
+                  onPressed: () =>
+                      _send({'command': 'update-kokoro', 'language': 'de'}),
+                  child: Text(tr('Update')),
+                ),
+            ] else
+              OutlinedButton(
+                key: const ValueKey('download-kokoro-de'),
+                onPressed: () =>
+                    _send({'command': 'install-kokoro', 'language': 'de'}),
+                child: Text(tr('Download')),
+              ),
+          ],
+        ),
+
+        // Kokoro Pack 2: Multilingual v1.0 (54 voices, selectable size variant)
+        Sensitive(
+          enabled: ready && !installing,
+          child: Padding(
+            key: const ValueKey('kokoro-pack-en'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr('Kokoro Multilingual v1.0'),
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                          Text(
+                            enInstalled
+                                ? (checking
+                                      ? tr(
+                                          'Checking the official Kokoro model sources…',
+                                        )
+                                      : (truthy(enUpdate['message'])
+                                            ? message('${enUpdate['message']}')
+                                            : tr(
+                                                'en, es, fr, it, ja, pt, hi, zh · 54 voices',
+                                              )))
+                                : tr(
+                                    'en, es, fr, it, ja, pt, hi, zh · 54 voices',
+                                  ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (enInstalled) installedBadge(),
+                  ],
+                ),
+                const SizedBox(height: AppSpace.sm),
+                Wrap(
+                  spacing: AppSpace.sm,
+                  runSpacing: AppSpace.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ChoiceButton(
+                      key: const ValueKey('kokoro-variant-choice'),
+                      title: tr('Model size'),
+                      options: variantOptions,
+                      value: _kokoroVariant,
+                      onPick: (value) => setState(() => _kokoroVariant = value),
+                    ),
+                    if (!enInstalled)
+                      OutlinedButton(
+                        key: const ValueKey('download-kokoro-en'),
+                        onPressed: () => _send({
+                          'command': 'install-kokoro',
+                          'language': 'en',
+                          'variant': _kokoroVariant,
+                        }),
+                        child: Text(tr('Download')),
+                      )
+                    else if (_kokoroVariant != installedVariant)
+                      OutlinedButton(
+                        key: const ValueKey('switch-kokoro-variant'),
+                        onPressed: () => _send({
+                          'command': 'install-kokoro',
+                          'language': 'en',
+                          'variant': _kokoroVariant,
+                        }),
+                        child: Text(tr('Switch size')),
+                      )
+                    else ...[
+                      TextButton(
+                        onPressed: !checking && !truthy(state['enabled'])
+                            ? () => _send({
+                                'command': 'check-kokoro-updates',
+                                'language': 'en',
+                              })
+                            : null,
+                        child: Text(tr('Check')),
+                      ),
+                      if (enUpdate['available'] == true)
+                        FilledButton(
+                          onPressed: () => _send({
+                            'command': 'update-kokoro',
+                            'language': 'en',
+                          }),
+                          child: Text(tr('Update')),
+                        ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Install more voices (Piper & other languages, with OCR)
+        Sensitive(
           enabled: !truthy(state['setup_busy']),
+          child: Padding(
+            key: const ValueKey('install-more-voices'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  tr('Install more voices'),
+                  style: theme.textTheme.bodyMedium,
+                ),
+                Text(
+                  tr('With text recognition for the language'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpace.sm),
+                Wrap(
+                  spacing: AppSpace.sm,
+                  runSpacing: AppSpace.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ChoiceButton(
+                      key: const ValueKey('install-voice-language'),
+                      title: tr('Install a voice'),
+                      options: languages,
+                      value: installLang,
+                      searchable: true,
+                      onPick: (value) => setState(() {
+                        _installLanguage = value;
+                        _installPiperVoice = null;
+                      }),
+                    ),
+                    if (supportsBoth)
+                      SegmentedButton<String>(
+                        key: const ValueKey('install-voice-engine'),
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(
+                            value: 'kokoro',
+                            label: Text(tr('Kokoro')),
+                          ),
+                          ButtonSegment(
+                            value: 'piper',
+                            label: Text(tr('Piper')),
+                          ),
+                        ],
+                        selected: {effectiveEngine},
+                        onSelectionChanged: (picked) => setState(() {
+                          _installEngine = picked.first;
+                          _installPiperVoice = null;
+                        }),
+                      ),
+                    if (effectiveEngine == 'piper' && piperVoices.length > 1)
+                      ChoiceButton(
+                        key: const ValueKey('install-piper-voice'),
+                        title: tr('Piper voice'),
+                        options: piperVoices,
+                        value: selectedPiperVoice,
+                        onPick: (value) =>
+                            setState(() => _installPiperVoice = value),
+                      ),
+                    OutlinedButton(
+                      key: const ValueKey('install-voice-button'),
+                      onPressed: truthy(installLang)
+                          ? () => _send({
+                              'command': 'setup',
+                              'language': installLang,
+                              if (effectiveEngine == 'piper') 'engine': 'piper',
+                              if (effectiveEngine == 'piper' &&
+                                  selectedPiperVoice != null &&
+                                  selectedPiperVoice.isNotEmpty)
+                                'voice': selectedPiperVoice,
+                            })
+                          : null,
+                      child: Text(tr('Install')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _translationGroup(
+    Json state,
+    Json settings,
+    List<Option> languages,
+    bool ready,
+  ) {
+    final theme = Theme.of(context);
+    final colors = stateColors(context);
+    final target = settings['translate_to'] as String? ?? '';
+    final translating = target.isNotEmpty;
+    final offlineSelected = settings['translator'] != 'llm';
+    final installingTranslator = truthy(state['installing_translator']);
+    final nllbReady = truthy(state['nllb_ready']);
+    final server = translating && !offlineSelected;
+    final translatorKeyReady = truthy(state['translator_key_ready']);
+
+    final currentEndpoint = _translatorEndpoint.text.trim();
+    final detectedForEndpoint = _detectedLocalServers
+        .where((s) => s.endpoint == currentEndpoint)
+        .firstOrNull;
+    final models = <String>{
+      if (state['translator_models'] is List)
+        for (final m in state['translator_models'] as List)
+          if (truthy(m)) '$m',
+      if (detectedForEndpoint != null) ...detectedForEndpoint.models,
+      if (truthy(settings['translator_model']))
+        '${settings['translator_model']}',
+    }.toList();
+
+    return PrefGroup(
+      title: tr('Translation'),
+      description: tr('Read the text in one language and hear it in another'),
+      children: [
+        PrefRow(
+          title: tr('Speak in'),
+          enabled: ready,
           suffixes: [
             ChoiceButton(
-              title: tr('Install a voice'),
-              options: languages,
-              value: _installLanguage ?? settings['language'] as String?,
+              title: tr('Speak in'),
+              options: [
+                ('', tr('Off · read in the text language')),
+                ...languages.where((o) => o.$1 != settings['language']),
+              ],
+              value: target,
               searchable: true,
-              onPick: (value) => setState(() => _installLanguage = value),
-            ),
-            OutlinedButton(
-              onPressed: () {
-                final language = _installLanguage ?? settings['language'];
-                if (truthy(language)) {
-                  _send({'command': 'setup', 'language': language});
-                }
-              },
-              child: Text(tr('Install')),
+              onPick: (value) => _configure({'translate_to': value}),
             ),
           ],
         ),
-        // Newer Kokoro models for the spoken language: checked on request, never installed on their own.
-        if (kokoro.containsKey(spoken))
+        if (translating)
           PrefRow(
-            title: tr('Kokoro model updates'),
-            subtitle: kokoroSubtitle,
+            title: tr('Translator'),
+            subtitle: offlineSelected
+                ? tr('Works offline with zero server setup')
+                : tr('Uses a local or custom OpenAI-compatible LLM server'),
             enabled: ready,
             suffixes: [
-              if (!installing)
-                TextButton(
-                  onPressed: !checking && !truthy(state['enabled'])
-                      ? () => _send({
-                          'command': 'check-kokoro-updates',
-                          'language': _speechLanguage(),
-                        })
-                      : null,
-                  child: Text(tr('Check')),
-                ),
-              if (update['available'] == true && !installing)
-                FilledButton(
-                  onPressed: () => _send({
-                    'command': 'update-kokoro',
-                    'language': _speechLanguage(),
-                  }),
-                  child: Text(tr('Update')),
-                ),
-              if (installing)
+              SegmentedButton<String>(
+                key: const ValueKey('translation-mode-toggle'),
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(
+                    value: 'nllb',
+                    label: Text(tr('Offline (NLLB-200)')),
+                  ),
+                  ButtonSegment(
+                    value: 'llm',
+                    label: Text(tr('Local or custom LLM')),
+                  ),
+                ],
+                selected: {offlineSelected ? 'nllb' : 'llm'},
+                onSelectionChanged: (picked) {
+                  final mode = picked.first;
+                  if (mode == 'nllb') {
+                    _configure({'translator': 'nllb'});
+                  } else {
+                    final endpoint = _translatorEndpoint.text.trim().isNotEmpty
+                        ? _translatorEndpoint.text.trim()
+                        : (_detectedLocalServers.isNotEmpty
+                              ? _detectedLocalServers.first.endpoint
+                              : servers.first.$2);
+                    _applyTranslatorEndpoint(endpoint);
+                  }
+                },
+              ),
+            ],
+          ),
+        if (translating && offlineSelected)
+          PrefRow(
+            title: tr('Offline translator'),
+            subtitle: nllbReady && !installingTranslator
+                ? tr('Installed and ready (NLLB-200)')
+                : tr(
+                    'NLLB-200 1.3B, about 1.4 GB, non-commercial use only (CC-BY-NC 4.0)',
+                  ),
+            suffixes: [
+              if (!nllbReady || installingTranslator)
                 OutlinedButton(
-                  onPressed: () => _send({'command': 'cancel-kokoro-install'}),
-                  child: Text(tr('Cancel')),
+                  onPressed: () => _send({
+                    'command': installingTranslator
+                        ? 'cancel-translator-install'
+                        : 'install-translator',
+                  }),
+                  child: Text(
+                    installingTranslator ? tr('Cancel') : tr('Install'),
+                  ),
                 ),
             ],
           ),
+        if (server)
+          Sensitive(
+            enabled: ready,
+            child: Padding(
+              key: const ValueKey('translation-local-servers'),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpace.md,
+                vertical: AppSpace.sm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          tr('Detected local servers'),
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('scan-local-servers-button'),
+                        onPressed: _probingLocalServers
+                            ? null
+                            : () => unawaited(_probeLocalServers()),
+                        icon: _probingLocalServers
+                            ? const SizedBox.square(
+                                dimension: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.8,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 16),
+                        label: Text(tr('Scan')),
+                      ),
+                    ],
+                  ),
+                  if (_detectedLocalServers.isNotEmpty) ...[
+                    const SizedBox(height: AppSpace.xs),
+                    Wrap(
+                      spacing: AppSpace.sm,
+                      runSpacing: AppSpace.xs,
+                      children: [
+                        for (final srv in _detectedLocalServers)
+                          ActionChip(
+                            key: ValueKey('detected-server-${srv.name}'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: Icon(
+                              Icons.circle,
+                              size: 10,
+                              color: colors.ok,
+                            ),
+                            label: Text(
+                              srv.models.isEmpty
+                                  ? srv.name
+                                  : trf('{0} ({1})', [
+                                      srv.name,
+                                      srv.models.length,
+                                    ]),
+                            ),
+                            onPressed: () => _applyTranslatorEndpoint(
+                              srv.endpoint,
+                              _translatorModel.text.trim().isEmpty &&
+                                      srv.models.isNotEmpty
+                                  ? srv.models.first
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ] else ...[
+                    Text(
+                      tr(
+                        'No running server found on localhost — pick a preset or enter any URL below',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpace.xs),
+                    Wrap(
+                      spacing: AppSpace.sm,
+                      runSpacing: AppSpace.xs,
+                      children: [
+                        for (final (name, url) in servers)
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(name),
+                            onPressed: () => _applyTranslatorEndpoint(url),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        if (server)
+          EntryPrefRow(
+            key: const ValueKey('translator-endpoint-entry'),
+            title: tr('Server URL (http://127.0.0.1:…/v1 or https://…/v1)'),
+            controller: _translatorEndpoint,
+            enabled: ready,
+            onSubmitted: (_) => _applyTranslatorEndpoint(),
+            suffixes: [
+              OutlinedButton(
+                key: const ValueKey('apply-translator-endpoint'),
+                onPressed: _translatorEndpoint.text.trim().isNotEmpty
+                    ? () => _applyTranslatorEndpoint()
+                    : null,
+                child: Text(tr('Apply')),
+              ),
+            ],
+          ),
+        if (server && models.isNotEmpty)
+          PrefRow(
+            title: tr('Discovered models'),
+            subtitle: tr('A chat or instruct model of the server'),
+            enabled: ready,
+            suffixes: [
+              TextButton(
+                onPressed: () => _send({'command': 'translator-models'}),
+                child: Text(tr('Refresh')),
+              ),
+              ChoiceButton(
+                key: const ValueKey('translator-model-choice'),
+                title: tr('Model'),
+                options: [for (final m in models) (m, m)],
+                value: _translatorModel.text.trim().isNotEmpty
+                    ? _translatorModel.text.trim()
+                    : settings['translator_model'] as String?,
+                onPick: (value) => _applyTranslatorModel(value),
+              ),
+            ],
+          ),
+        if (server)
+          EntryPrefRow(
+            key: const ValueKey('translator-model-entry'),
+            title: tr('Model name'),
+            controller: _translatorModel,
+            enabled: ready,
+            onSubmitted: (_) => _applyTranslatorModel(),
+            suffixes: [
+              if (models.isEmpty)
+                TextButton(
+                  onPressed: () => _send({'command': 'translator-models'}),
+                  child: Text(tr('Find models')),
+                ),
+              OutlinedButton(
+                key: const ValueKey('apply-translator-model'),
+                onPressed: _translatorModel.text.trim().isNotEmpty
+                    ? () => _applyTranslatorModel()
+                    : null,
+                child: Text(tr('Apply')),
+              ),
+            ],
+          ),
+        if (server)
+          EntryPrefRow(
+            key: const ValueKey('translator-token-entry'),
+            title: translatorKeyReady
+                ? tr(
+                    'API key / token (one is in use; enter a new one to replace it)',
+                  )
+                : tr('API key / token, only for servers that need one'),
+            controller: _translatorToken,
+            password: true,
+            enabled: ready,
+            onSubmitted: (_) => _applyTranslatorToken(),
+            suffixes: [
+              OutlinedButton(
+                key: const ValueKey('save-translator-key'),
+                onPressed: _translatorToken.text.isNotEmpty
+                    ? _applyTranslatorToken
+                    : null,
+                child: Text(tr('Save key')),
+              ),
+              if (translatorKeyReady)
+                TextButton(
+                  key: const ValueKey('clear-translator-key'),
+                  onPressed: () => _send({
+                    'command': 'configure-translator-token',
+                    'token': '',
+                    'remember_token': false,
+                  }),
+                  child: Text(tr('Clear')),
+                ),
+            ],
+          ),
+        if (server)
+          SwitchPrefRow(
+            title: tr('Remember the token on this device'),
+            subtitle: tr(
+              'Saved in an owner-only plain-text file, for this server only',
+            ),
+            value: _translatorRemember,
+            enabled: ready,
+            onChanged: (value) => setState(() => _translatorRemember = value),
+          ),
+        if (translating)
+          PrefRow(
+            title: tr('Test translation'),
+            subtitle: message(state['translation_status'] as String? ?? ''),
+            enabled: ready,
+            suffixes: [
+              OutlinedButton(
+                onPressed: () => _send({'command': 'test-translation'}),
+                child: Text(tr('Test')),
+              ),
+            ],
+          ),
       ],
+    );
+  }
+
+  Widget _advancedEnginesGroup(
+    Json state,
+    Json settings,
+    List<Option> languages,
+    bool ready,
+  ) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('advanced-engines-toggle'),
+              onTap: () => setState(
+                () => _advancedEnginesExpanded = !_advancedEnginesExpanded,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpace.md,
+                  vertical: AppSpace.sm + 2,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr('Advanced voice engines'),
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          Text(
+                            tr(
+                              'Qwen voice cloning (local files) and OpenAI-compatible speech servers',
+                            ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      _advancedEnginesExpanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_advancedEnginesExpanded) ...[
+            const SizedBox(height: AppSpace.md),
+            _qwenGroup(state, settings, languages, ready),
+            _serverGroup(state, settings, ready),
+          ],
+        ],
+      ),
     );
   }
 
@@ -928,171 +1836,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   'remember_token': false,
                 }),
                 child: Text(tr('Clear')),
-              ),
-            ],
-          ),
-      ],
-    );
-  }
-
-  Widget _translationGroup(
-    Json state,
-    Json settings,
-    List<Option> languages,
-    bool ready,
-  ) {
-    final target = settings['translate_to'] as String? ?? '';
-    final translating = target.isNotEmpty;
-    final endpoint =
-        settings['translator_endpoint'] as String? ?? servers.first.$2;
-    final serverOptions = <Option>[
-      for (final (name, url) in servers)
-        (url, '$name (${url.replaceFirst(RegExp(r'^https?://'), '')})'),
-      if (!servers.any((s) => s.$2 == endpoint)) (endpoint, endpoint),
-      ('nllb', offline),
-    ];
-    final offlineSelected = settings['translator'] == 'nllb';
-    final models = <String>{
-      if (state['translator_models'] is List)
-        for (final m in state['translator_models'] as List)
-          if (truthy(m)) '$m',
-      if (truthy(settings['translator_model']))
-        '${settings['translator_model']}',
-    }.toList();
-    final installingTranslator = truthy(state['installing_translator']);
-    final server = translating && !offlineSelected;
-    final translatorKeyReady = truthy(state['translator_key_ready']);
-    return PrefGroup(
-      title: tr('Translation'),
-      description: tr('Read the text in one language and hear it in another'),
-      children: [
-        PrefRow(
-          title: tr('Speak in'),
-          enabled: ready,
-          suffixes: [
-            ChoiceButton(
-              title: tr('Speak in'),
-              options: [
-                ('', tr('Off · read in the text language')),
-                ...languages.where((o) => o.$1 != settings['language']),
-              ],
-              value: target,
-              searchable: true,
-              onPick: (value) => _configure({'translate_to': value}),
-            ),
-          ],
-        ),
-        if (translating)
-          PrefRow(
-            title: tr('Translator'),
-            enabled: ready,
-            suffixes: [
-              ChoiceButton(
-                title: tr('Translator'),
-                options: serverOptions,
-                value: offlineSelected ? 'nllb' : endpoint,
-                onPick: (value) => value == 'nllb'
-                    ? _configure({'translator': 'nllb'})
-                    : _configure({
-                        'translator': 'llm',
-                        'translator_endpoint': value,
-                        'translator_model': '',
-                      }),
-              ),
-            ],
-          ),
-        if (translating && !offlineSelected)
-          PrefRow(
-            title: tr('Model'),
-            subtitle: tr('A chat or instruct model of the server'),
-            enabled: ready,
-            suffixes: [
-              TextButton(
-                onPressed: () => _send({'command': 'translator-models'}),
-                child: Text(tr('Refresh')),
-              ),
-              ChoiceButton(
-                title: tr('Model'),
-                options: [for (final m in models) (m, m)],
-                value: settings['translator_model'] as String?,
-                onPick: (value) => _configure({'translator_model': value}),
-              ),
-            ],
-          ),
-        if (translating &&
-            offlineSelected &&
-            (!truthy(state['nllb_ready']) || installingTranslator))
-          PrefRow(
-            title: tr('Offline translator'),
-            subtitle: tr(
-              'NLLB-200 1.3B, about 1.4 GB, non-commercial use only (CC-BY-NC 4.0)',
-            ),
-            suffixes: [
-              OutlinedButton(
-                onPressed: () => _send({
-                  'command': truthy(_state['installing_translator'])
-                      ? 'cancel-translator-install'
-                      : 'install-translator',
-                }),
-                child: Text(
-                  installingTranslator ? tr('Cancel') : tr('Install'),
-                ),
-              ),
-            ],
-          ),
-        if (server)
-          EntryPrefRow(
-            title: translatorKeyReady
-                ? tr(
-                    'API key / token (one is in use; enter a new one to replace it)',
-                  )
-                : tr('API key / token, only for servers that need one'),
-            controller: _translatorToken,
-            password: true,
-            enabled: ready,
-            onSubmitted: (_) => _applyTranslatorToken(),
-            suffixes: [
-              if (_translatorToken.text.isNotEmpty)
-                IconButton(
-                  tooltip: tr('Apply'),
-                  icon: const Icon(Icons.check),
-                  onPressed: _applyTranslatorToken,
-                ),
-            ],
-          ),
-        if (server)
-          SwitchPrefRow(
-            title: tr('Remember the token on this device'),
-            subtitle: tr(
-              'Saved in an owner-only plain-text file, for this server only',
-            ),
-            value: _translatorRemember,
-            enabled: ready,
-            onChanged: (value) => setState(() => _translatorRemember = value),
-          ),
-        if (server && translatorKeyReady)
-          PrefRow(
-            title: tr('Token in use for the translation server'),
-            suffixes: [
-              TextButton(
-                onPressed: () => _send({
-                  'command': 'configure-translator-token',
-                  'token': '',
-                  'remember_token': false,
-                }),
-                child: Text(tr('Clear')),
-              ),
-            ],
-          ),
-        if (translating)
-          PrefRow(
-            title: tr('Test translation'),
-            subtitle: message(state['translation_status'] as String? ?? ''),
-            enabled: ready,
-            suffixes: [
-              OutlinedButton(
-                onPressed: () => _send({'command': 'test-translation'}),
-                child: Text(tr('Test')),
               ),
             ],
           ),

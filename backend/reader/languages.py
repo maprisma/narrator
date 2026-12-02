@@ -65,16 +65,118 @@ LANGUAGES = {
 
 # code: (Kokoro model family, phonemizer language, [(voice, label)])
 KOKORO = {
-    'de': ('de', 'de', [('martin', 'Martin · male')]),
-    'en': ('en', 'en-us', [('af_heart', 'Heart · female'), ('af_nicole', 'Nicole · female'), ('am_adam', 'Adam · male'),
-                          ('bf_emma', 'Emma · female · British'), ('bm_george', 'George · male · British')]),
-    'es': ('en', 'es', [('ef_dora', 'Dora · female'), ('em_alex', 'Alex · male')]),
-    'fr': ('en', 'fr-fr', [('ff_siwis', 'Siwis · female')]),
-    'it': ('en', 'it', [('if_sara', 'Sara · female'), ('im_nicola', 'Nicola · male')]),
-    'ja': ('en', 'ja', [('jf_alpha', 'Alpha · female'), ('jm_kumo', 'Kumo · male')]),
-    'pt': ('en', 'pt-br', [('pf_dora', 'Dora · female'), ('pm_alex', 'Alex · male')]),
-    'hi': ('en', 'hi', [('hf_alpha', 'Alpha · female'), ('hm_omega', 'Omega · male')]),
-    'zh': ('en', 'cmn', [('zf_xiaobei', 'Xiaobei · female'), ('zm_yunjian', 'Yunjian · male')]),
+    'de': ('de', 'de', [
+        ('martin', 'Martin · male'),
+    ]),
+    'en': ('en', 'en-us', [
+        # American female
+        ('af_heart', 'Heart · female'),
+        ('af_bella', 'Bella · female'),
+        ('af_nicole', 'Nicole · female'),
+        ('af_aoede', 'Aoede · female'),
+        ('af_kore', 'Kore · female'),
+        ('af_sarah', 'Sarah · female'),
+        ('af_alloy', 'Alloy · female'),
+        ('af_nova', 'Nova · female'),
+        ('af_sky', 'Sky · female'),
+        ('af_jessica', 'Jessica · female'),
+        ('af_river', 'River · female'),
+        # American male
+        ('am_adam', 'Adam · male'),
+        ('am_michael', 'Michael · male'),
+        ('am_fenrir', 'Fenrir · male'),
+        ('am_puck', 'Puck · male'),
+        ('am_echo', 'Echo · male'),
+        ('am_eric', 'Eric · male'),
+        ('am_liam', 'Liam · male'),
+        ('am_onyx', 'Onyx · male'),
+        ('am_santa', 'Santa · male'),
+        # British female
+        ('bf_emma', 'Emma · female · British'),
+        ('bf_isabella', 'Isabella · female · British'),
+        ('bf_alice', 'Alice · female · British'),
+        ('bf_lily', 'Lily · female · British'),
+        # British male
+        ('bm_george', 'George · male · British'),
+        ('bm_fable', 'Fable · male · British'),
+        ('bm_daniel', 'Daniel · male · British'),
+        ('bm_lewis', 'Lewis · male · British'),
+    ]),
+    'es': ('en', 'es', [
+        ('ef_dora', 'Dora · female'),
+        ('em_alex', 'Alex · male'),
+        ('em_santa', 'Santa · male'),
+    ]),
+    'fr': ('en', 'fr-fr', [
+        ('ff_siwis', 'Siwis · female'),
+    ]),
+    'it': ('en', 'it', [
+        ('if_sara', 'Sara · female'),
+        ('im_nicola', 'Nicola · male'),
+    ]),
+    'ja': ('en', 'ja', [
+        ('jf_alpha', 'Alpha · female'),
+        ('jf_gongitsune', 'Gongitsune · female'),
+        ('jf_nezumi', 'Nezumi · female'),
+        ('jf_tebukuro', 'Tebukuro · female'),
+        ('jm_kumo', 'Kumo · male'),
+    ]),
+    'pt': ('en', 'pt-br', [
+        ('pf_dora', 'Dora · female'),
+        ('pm_alex', 'Alex · male'),
+        ('pm_santa', 'Santa · male'),
+    ]),
+    'hi': ('en', 'hi', [
+        ('hf_alpha', 'Alpha · female'),
+        ('hf_beta', 'Beta · female'),
+        ('hm_omega', 'Omega · male'),
+        ('hm_psi', 'Psi · male'),
+    ]),
+    'zh': ('en', 'cmn', [
+        ('zf_xiaobei', 'Xiaobei · female'),
+        ('zf_xiaoni', 'Xiaoni · female'),
+        ('zf_xiaoxiao', 'Xiaoxiao · female'),
+        ('zf_xiaoyi', 'Xiaoyi · female'),
+        ('zm_yunjian', 'Yunjian · male'),
+        ('zm_yunxi', 'Yunxi · male'),
+        ('zm_yunxia', 'Yunxia · male'),
+        ('zm_yunyang', 'Yunyang · male'),
+    ]),
+}
+
+KOKORO_V1_RELEASE = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/'
+KOKORO_V1_VOICES = ('voices-v1.0.bin', KOKORO_V1_RELEASE,
+                    'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d')
+
+# Multilingual Kokoro v1.0 model variants for the 'en' family (size in MB includes voices-v1.0.bin).
+KOKORO_VARIANTS = {
+    'full': {
+        'label': 'Full quality',
+        'mb': 353,
+        'assets': [
+            ('kokoro-v1.0.onnx', KOKORO_V1_RELEASE,
+             'beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a'),
+            KOKORO_V1_VOICES,
+        ],
+    },
+    'fp16': {
+        'label': 'Compact (FP16)',
+        'mb': 191,
+        'assets': [
+            ('kokoro-v1.0.fp16.onnx', KOKORO_V1_RELEASE,
+             'f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96'),
+            KOKORO_V1_VOICES,
+        ],
+    },
+    'int8': {
+        'label': 'Fast CPU (INT8)',
+        'mb': 142,
+        'assets': [
+            ('kokoro-v1.0.int8.onnx', KOKORO_V1_RELEASE,
+             'ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c'),
+            KOKORO_V1_VOICES,
+        ],
+    },
 }
 
 # code: (folder, model file, model SHA256, config SHA256, size in MB)
@@ -234,6 +336,26 @@ PIPER = {
            'd521dc45504a8ccc99e325822b35946dd701840bfb07e3dbb31a40929ed6a82b', 60),
 }
 
+# voice_id: (language, label, folder, model file, model SHA256, config SHA256, size in MB)
+PIPER_EXTRA = {
+    'de_kerstin': ('de', 'Kerstin · female', 'de/de_DE/kerstin/low/', 'de_DE-kerstin-low.onnx',
+                   'd352a7641892cebf2903859af94e9ba81a141110215fe3943bcda7f7da401b7a',
+                   '56e708556b7b9b7a53c4f8957e021421e69f11a600962bba554cffbe72cf2d47', 60),
+    'de_eva_k': ('de', 'Eva · female · fast', 'de/de_DE/eva_k/x_low/', 'de_DE-eva_k-x_low.onnx',
+                 'e88cf290fbfb768bf111330d2e8a46e376b0d85e3423a28bfebbc863a260dad8',
+                 'ef14b3dcb279ab4b18422a7a132877bee7a148821bd91152fb7ae9c4b3d79625', 20),
+    'de_ramona': ('de', 'Ramona · female', 'de/de_DE/ramona/low/', 'de_DE-ramona-low.onnx',
+                  'a1068592532aad8c49bf3d1a01b8749c11d7dba726689ee28ad64e7b627ae4c5',
+                  '64906ab7a050ac685fa3dcea044baa798f67ed77be164f9c668a69298c6487d2', 60),
+    'de_karlsson': ('de', 'Karlsson · male', 'de/de_DE/karlsson/low/', 'de_DE-karlsson-low.onnx',
+                    'f9793bf7e461a472b3916cf260774bfc9812e9eb72601b147ed649d01064e8fe',
+                    '3b2095adbfeede316f22007a0a09d4bfc25514b7189850740b06800a6cfb9838', 60),
+    'de_thorsten_emotional': ('de', 'Thorsten Emotional · male', 'de/de_DE/thorsten_emotional/medium/',
+                              'de_DE-thorsten_emotional-medium.onnx',
+                              'c1764e652266cd6dcebf1b95c61973df5970a5f5272e94b655ff1ddf9a99d1ff',
+                              '92895b9e99f7cfc13f4a9879da615c3d6e0baa4d660e26d7b685abdd27a6d1d3', 73),
+}
+
 
 # Languages the Qwen3-TTS 12 Hz models speak.
 QWEN_LANGUAGES = ('zh', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'pt', 'es', 'it')
@@ -301,6 +423,65 @@ def kokoro_voice_language(voice):
         if any(voice == item[0] for item in voices):
             return code
     return None
+
+
+def piper_voice_spec(language, voice_id=None):
+    """Return (folder, filename, model_sha, config_sha, mb) for a default or extra Piper voice."""
+    if voice_id in (None, '', language):
+        if language not in PIPER:
+            raise ValueError('Piper has no voice for this language')
+        return PIPER[language]
+    if voice_id not in PIPER_EXTRA:
+        raise ValueError('Unknown Piper voice')
+    voice_lang, _label, folder, filename, model_sha, config_sha, mb = PIPER_EXTRA[voice_id]
+    if language and voice_lang != language:
+        raise ValueError('Piper voice does not match language')
+    return (folder, filename, model_sha, config_sha, mb)
+
+
+def piper_voices_for(language):
+    """All verified Piper voices for a language, default voice first."""
+    voices = []
+    if language in PIPER:
+        _folder, filename, _model_sha, _config_sha, mb = PIPER[language]
+        default_label = filename.split('-')[1].replace('_', ' ').title()
+        voices.append(dict(id=language, language=language, label=default_label,
+                           filename=filename, mb=mb, default=True))
+    for voice_id, (voice_lang, voice_label, _folder, filename, _model_sha, _config_sha, mb) in PIPER_EXTRA.items():
+        if voice_lang == language:
+            voices.append(dict(id=voice_id, language=language, label=voice_label,
+                               filename=filename, mb=mb, default=False))
+    return voices
+
+
+def kokoro_pack_catalog(installed_map=None, active_variants=None):
+    """Structured catalog of the 2 downloadable Kokoro packs and their model variants."""
+    installed_map = installed_map or {}
+    active_variants = active_variants or {}
+    de_languages = [code for code, (family, _, _) in KOKORO.items() if family == 'de']
+    en_languages = [code for code, (family, _, _) in KOKORO.items() if family == 'en']
+    return [
+        dict(
+            id='de',
+            name='German (Martin)',
+            languages=de_languages,
+            voice_count=sum(len(KOKORO[code][2]) for code in de_languages),
+            mb=326,
+            installed=bool(installed_map.get('de', False)),
+            active_variant=active_variants.get('de'),
+            variants=[dict(id='full', label='Full quality', mb=326)],
+        ),
+        dict(
+            id='en',
+            name='Multilingual v1.0',
+            languages=en_languages,
+            voice_count=sum(len(KOKORO[code][2]) for code in en_languages),
+            mb=KOKORO_VARIANTS['full']['mb'],
+            installed=bool(installed_map.get('en', False)),
+            active_variant=active_variants.get('en'),
+            variants=[dict(id=key, label=info['label'], mb=info['mb']) for key, info in KOKORO_VARIANTS.items()],
+        ),
+    ]
 
 
 def options():

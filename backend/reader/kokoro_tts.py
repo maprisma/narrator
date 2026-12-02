@@ -21,6 +21,74 @@ from languages import kokoro_phonemes
 # Cache Kokoro model instances across warm calls if needed, or instantiate per-call
 _MODELS = {}
 
+
+def load_custom_voices(custom_dir=None):
+    """Load validated float voice style arrays from ~/.local/share/kindle-reader/kokoro/custom/."""
+    folder = Path(custom_dir) if custom_dir is not None else (KOKORO_DIR / 'custom')
+    if not folder.is_dir():
+        return {}
+    root = folder.resolve()
+    extra = {}
+    for path in sorted(folder.iterdir()):
+        try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                continue
+        except OSError:
+            continue
+        if path.suffix.lower() not in ('.npz', '.bin'):
+            continue
+        try:
+            loaded = np.load(resolved, allow_pickle=False)
+        except Exception:
+            continue
+        try:
+            if hasattr(loaded, 'files'):
+                for key in loaded.files:
+                    arr = loaded[key]
+                    if isinstance(arr, np.ndarray) and arr.size > 0 and np.issubdtype(arr.dtype, np.floating):
+                        extra[str(key)] = np.asarray(arr, dtype=np.float32)
+            elif isinstance(loaded, np.ndarray) and loaded.size > 0 and np.issubdtype(loaded.dtype, np.floating):
+                extra[path.stem] = np.asarray(loaded, dtype=np.float32)
+        except Exception:
+            continue
+        finally:
+            if hasattr(loaded, 'close'):
+                loaded.close()
+    return extra
+
+
+def merge_custom_voices(kokoro, custom_dir=None):
+    """Attach any custom voices from custom/ onto a loaded Kokoro model."""
+    extra = load_custom_voices(custom_dir)
+    if not extra:
+        return kokoro
+    if hasattr(kokoro.voices, 'files'):
+        merged = {key: kokoro.voices[key] for key in kokoro.voices.files}
+        if hasattr(kokoro.voices, 'close'):
+            kokoro.voices.close()
+    else:
+        merged = dict(kokoro.voices)
+    merged.update(extra)
+    kokoro.voices = merged
+    return kokoro
+
+
+def resolve_voice(kokoro, voice):
+    """Resolve a voice name or blended 'voice_a+voice_b' into a Kokoro voice argument."""
+    if isinstance(voice, str) and '+' in voice:
+        parts = [part.strip() for part in voice.split('+')]
+        if len(parts) == 2 and all(parts) and all(part in kokoro.voices for part in parts):
+            style_a = np.asarray(kokoro.get_voice_style(parts[0]), dtype=np.float32)
+            style_b = np.asarray(kokoro.get_voice_style(parts[1]), dtype=np.float32)
+            if style_a.shape == style_b.shape:
+                return np.asarray(0.5 * style_a + 0.5 * style_b, dtype=np.float32)
+            length = min(len(style_a), len(style_b))
+            return np.asarray(0.5 * style_a[:length] + 0.5 * style_b[:length], dtype=np.float32)
+        raise ValueError(f'Unknown Kokoro blend voice: {voice}')
+    return voice
+
+
 def get_kokoro(voice: str):
     # Martin needs the German model; every other voice is in the standard model.
     model_path, voices_path = map(str, model_paths('de' if voice == 'martin' else 'en'))
@@ -28,7 +96,7 @@ def get_kokoro(voice: str):
     key = (model_path, voices_path)
     if key not in _MODELS:
         _MODELS.clear()  # Keep only the selected language model resident.
-        _MODELS[key] = load(model_path, voices_path)
+        _MODELS[key] = merge_custom_voices(load(model_path, voices_path))
     return _MODELS[key]
 
 def main():
@@ -69,15 +137,16 @@ def synthesize(text, voice, language, speed, output):
     speed = max(0.5, min(2.0, float(speed)))
 
     kokoro = get_kokoro(voice)
+    resolved_voice = resolve_voice(kokoro, voice)
     try:
         if lang == 'ja':
-            samples, sample_rate = create(kokoro, japanese_phonemes(text), voice, speed, lang, is_phonemes=True)
+            samples, sample_rate = create(kokoro, japanese_phonemes(text), resolved_voice, speed, lang, is_phonemes=True)
         else:
-            samples, sample_rate = create(kokoro, text, voice, speed, lang)
+            samples, sample_rate = create(kokoro, text, resolved_voice, speed, lang)
     except Exception as e:
         # Fallback to en-us if requested language phonemizer encounters an issue
         if lang != "en-us" and "No phonemes" in str(e):
-            samples, sample_rate = create(kokoro, text, voice, speed, "en-us")
+            samples, sample_rate = create(kokoro, text, resolved_voice, speed, "en-us")
         else:
             raise
 

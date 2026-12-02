@@ -1,4 +1,5 @@
 """Install a pinned Piper runtime and one verified voice for the reading language."""
+import argparse
 import json
 import subprocess
 import sys
@@ -6,19 +7,20 @@ import tempfile
 import wave
 from pathlib import Path
 from install_kokoro import download_asset
-from languages import PIPER, PIPER_REVISION, sample
+from languages import PIPER, PIPER_EXTRA, PIPER_REVISION, piper_voice_spec, sample
 
 BASE = 'https://huggingface.co/rhasspy/piper-voices/resolve/' + PIPER_REVISION + '/'
 
 
-def installed_settings(data, language):
-    name = PIPER[language][1]
+def installed_settings(data, language, voice_id=None):
+    _prefix, name, _model_digest, _config_digest, _size = piper_voice_spec(language, voice_id)
     return dict(piper_runner=str(data / 'piper-runtime/bin/piper'),
                 piper_model=str(data / 'piper-voices' / name),
                 piper_config=str(data / 'piper-voices' / (name + '.json')))
 
 
-def install(data, language, run, report):
+def install(data, language, run, report, voice_id=None):
+    data = Path(data)
     folder = data / 'piper-voices'
     folder.mkdir(parents=True, exist_ok=True)
     runtime = data / 'piper-runtime'
@@ -27,11 +29,11 @@ def install(data, language, run, report):
     if not python.exists():
         run([sys.executable, '-m', 'venv', runtime])
     run([python, '-m', 'pip', 'install', '--only-binary=:all:', 'piper-tts==1.8.0'], stream=True)
-    prefix, name, model_digest, config_digest, size = PIPER[language]
+    prefix, name, model_digest, config_digest, size = piper_voice_spec(language, voice_id)
     report(f'Downloading Piper voice (about {size} MB)…', 'voice')
     download_asset(name, BASE + prefix, model_digest, folder, report)
     download_asset(name + '.json', BASE + prefix, config_digest, folder, report)
-    settings = installed_settings(data, language)
+    settings = installed_settings(data, language, voice_id)
     report('Checking Piper speech generation…', 'voice')
     with tempfile.TemporaryDirectory(prefix='.piper-test-', dir=data) as temporary:
         text = Path(temporary) / 'sample.txt'
@@ -43,3 +45,27 @@ def install(data, language, run, report):
             if audio.getnframes() == 0:
                 raise ValueError('Piper generated an empty voice sample')
     return settings
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--language', choices=sorted(PIPER), required=True)
+    parser.add_argument('--voice')
+    parser.add_argument('--data', default=str(Path.home() / '.local/share/kindle-reader'))
+    parser.add_argument('--progress')
+    args = parser.parse_args()
+    def _report(message, _stage=None):
+        print(message, flush=True)
+        if args.progress:
+            path = Path(args.progress)
+            temp = path.with_suffix('.tmp')
+            temp.write_text(json.dumps({'message': message}))
+            temp.replace(path)
+    def _run(cmd, stream=False):
+        subprocess.run([str(part) for part in cmd], check=True)
+    try:
+        result = install(Path(args.data), args.language, _run, _report, voice_id=args.voice)
+        print(json.dumps(result))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'Piper installation failed: {error}', file=sys.stderr)
+        sys.exit(1)

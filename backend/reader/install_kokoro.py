@@ -9,7 +9,7 @@ import sys
 import tempfile
 import urllib.request
 from pathlib import Path
-from languages import JAPANESE_MODULES, JAPANESE_PACKAGES, KOKORO, kokoro_family
+from languages import JAPANESE_MODULES, JAPANESE_PACKAGES, KOKORO, KOKORO_VARIANTS, kokoro_family
 
 STANDARD = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/'
 GERMAN_REVISION = 'a1cba7fbf0e72fbae38f0a3a48ce0dc8e6077804'
@@ -21,6 +21,16 @@ ASSETS = {
     'en': [('kokoro-v1.0.onnx', STANDARD, 'beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a'),
            ('voices-v1.0.bin', STANDARD, 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d')]
 }
+
+
+def assets_for(language, variant=None):
+    family = kokoro_family(language)
+    if family == 'de':
+        return ASSETS['de']
+    chosen = variant or 'full'
+    if chosen not in KOKORO_VARIANTS:
+        raise ValueError('Unsupported Kokoro model variant')
+    return KOKORO_VARIANTS[chosen]['assets']
 
 
 def valid_asset(path, expected):
@@ -74,12 +84,15 @@ def write_launcher():
     launcher.chmod(0o755)
 
 
-def install(language, progress=None, check_only=False):
+def install(language, progress=None, check_only=False, variant=None):
     if language not in KOKORO:
         raise ValueError('Kokoro has no voice for this language; use Piper')
+    if variant is not None and variant not in KOKORO_VARIANTS:
+        raise ValueError('Unsupported Kokoro model variant')
     japanese = language == 'ja'
     language = kokoro_family(language)
-    folder = Path.home() / '.local/share/kindle-reader/kokoro'
+    import kokoro_updates
+    folder = kokoro_updates.FOLDER
     def report(message):
         print(message, flush=True)
         if progress:
@@ -89,12 +102,19 @@ def install(language, progress=None, check_only=False):
             temp.replace(path)
     dependencies = all(importlib.util.find_spec(name) for name in ('kokoro_onnx', 'soundfile', 'onnxruntime'))
     japanese_ready = all(importlib.util.find_spec(name) for name in JAPANESE_MODULES)
-    from kokoro_updates import active_models, model_paths, update
-    active = active_models().get(language, {})
+    active = kokoro_updates.active_models().get(language, {})
+    active_variant = active.get('variant', 'full') if isinstance(active, dict) and active else None
+    requested_variant = 'full' if language == 'de' else (variant if variant is not None else (active_variant or 'full'))
+    switching_variant = (language == 'en' and variant is not None and bool(active) and active_variant != variant)
     if check_only:
-        if active:
-            return dependencies and all(valid_asset(path, active.get('digests', {}).get(path.name, '')) for path in model_paths(language))
-        return dependencies and (japanese_ready or not japanese) and all(valid_asset(folder / name, digest) for name, _, digest in ASSETS[language])
+        if not (dependencies and (japanese_ready or not japanese)):
+            return False
+        if active and not switching_variant:
+            return all(valid_asset(path, active.get('digests', {}).get(path.name, '')) for path in kokoro_updates.model_paths(language))
+        if language == 'en' and variant is not None and kokoro_updates.installed_variant(language) not in (None, variant):
+            return False
+        target_assets = assets_for(language, requested_variant)
+        return all(valid_asset(folder / name, digest) for name, _, digest in target_assets)
     folder.mkdir(parents=True, exist_ok=True)
     if not dependencies:
         report('Installing Kokoro runtime dependencies…')
@@ -105,13 +125,25 @@ def install(language, progress=None, check_only=False):
         # unidic-lite is a pure-data source package; everything else is a wheel.
         subprocess.run([sys.executable, '-m', 'pip', 'install', '--prefer-binary', *JAPANESE_PACKAGES],
                        check=True, timeout=1800, stdout=sys.stderr)
-    # Setup/repair must not silently revert a model installed by Update.
-    if active:
-        if not all(valid_asset(path, active.get('digests', {}).get(path.name, '')) for path in model_paths(language)):
-            update(language, progress)
+    # Setup/repair must not silently revert a model installed by Update unless switching variant.
+    if active and not switching_variant:
+        if not all(valid_asset(path, active.get('digests', {}).get(path.name, '')) for path in kokoro_updates.model_paths(language)):
+            rel = str(active.get('folder', ''))
+            if rel in ('', '.'):
+                target_assets = assets_for(language, requested_variant)
+                for asset in target_assets:
+                    download_asset(*asset, folder, report)
+            else:
+                kokoro_updates.update(language, progress)
     else:
-        for asset in ASSETS[language]:
+        target_assets = assets_for(language, requested_variant)
+        for asset in target_assets:
             download_asset(*asset, folder, report)
+        if language == 'en':
+            state = kokoro_updates.active_models()
+            state['en'] = dict(folder='', variant=requested_variant, revision='model-files-v1.1',
+                               digests={name: digest for name, _, digest in target_assets})
+            kokoro_updates.atomic_json(kokoro_updates.ACTIVE, state)
     write_launcher()
     report('Kokoro installed. Select a voice to start reading.')
     return True
@@ -120,11 +152,12 @@ def install(language, progress=None, check_only=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--language', choices=sorted(KOKORO), required=True)
+    parser.add_argument('--variant', choices=sorted(KOKORO_VARIANTS))
     parser.add_argument('--progress')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     try:
-        sys.exit(0 if install(args.language, args.progress, args.check) else 1)
+        sys.exit(0 if install(args.language, args.progress, args.check, variant=args.variant) else 1)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'Kokoro installation failed: {error}', file=sys.stderr)
         sys.exit(1)

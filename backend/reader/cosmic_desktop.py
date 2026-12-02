@@ -13,6 +13,9 @@ Stands in for the Hyprland tools; each command prints what that tool printed:
   select-area                slurp: "X,Y WxH", exit 1 when cancelled
   send-key ADDRESS KEY       a key (X keysym name) to that window; it gets the focus for a
                              moment if needed, but only when it is on the current workspace
+  send-key-focused ADDRESS KEY
+                             same checks as send-key, always lending focus briefly for apps
+                             that ignore unfocused shortcuts, then restoring focus cleanly
   open-settings              the settings window (Flutter)
 Stdlib only: it runs with the reader's Python.
 """
@@ -64,6 +67,9 @@ def main(argv):
             print(area)
         elif command == 'send-key' and len(rest) == 2:
             if not call('SendKey', 'ss', rest[0], rest[1]):
+                raise RuntimeError('The reading window is not on screen')
+        elif command == 'send-key-focused' and len(rest) == 2:
+            if not call('SendKeyFocused', 'ss', rest[0], rest[1]):
                 raise RuntimeError('The reading window is not on screen')
         elif command == 'open-settings':
             try:

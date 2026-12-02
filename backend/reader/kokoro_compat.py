@@ -4,6 +4,8 @@ kokoro-onnx 0.4.4–0.4.7 sends the speed input as int32 to exports that take
 `input_ids` (the standard v1.0 model), which expect float32. ONNX Runtime then
 rejects every request, so only the German Martin export worked on fresh installs.
 """
+import importlib.util
+import os
 import numpy as np
 
 
@@ -22,9 +24,35 @@ class FloatSpeedSession:
         return getattr(self.session, name)
 
 
+def session_options(ort_module=None):
+    """Build tuned ONNX Runtime session options for local CPU speech synthesis."""
+    if ort_module is None:
+        import onnxruntime as ort_module
+    opts = ort_module.SessionOptions()
+    opts.intra_op_num_threads = min(4, max(1, os.cpu_count() or 2))
+    opts.inter_op_num_threads = 1
+    opts.graph_optimization_level = ort_module.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return opts
+
+
 def load(model_path, voices_path):
     from kokoro_onnx import Kokoro
-    model = Kokoro(str(model_path), str(voices_path))
+    model = None
+    if hasattr(Kokoro, 'from_session'):
+        try:
+            import onnxruntime as rt
+            providers = ['CPUExecutionProvider']
+            if importlib.util.find_spec('onnxruntime-gpu'):
+                providers = rt.get_available_providers()
+            env_provider = os.getenv('ONNX_PROVIDER')
+            if env_provider:
+                providers = [env_provider]
+            session = rt.InferenceSession(str(model_path), sess_options=session_options(rt), providers=providers)
+            model = Kokoro.from_session(session, str(voices_path))
+        except Exception:
+            model = None
+    if model is None:
+        model = Kokoro(str(model_path), str(voices_path))
     model.sess = FloatSpeedSession(model.sess)
     return model
 

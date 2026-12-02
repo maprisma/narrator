@@ -34,8 +34,17 @@ const PATH: &str = "/com/maprisma/Narrator/Desktop";
 // How long a page-turn key may wait for the book window to take the focus it lends.
 const FOCUS_WAIT: Duration = Duration::from_millis(500);
 const FOCUS_SETTLE: Duration = Duration::from_millis(40);
+const FOCUS_SETTLE_FOCUSED: Duration = Duration::from_millis(70);
+const POST_KEY_WAIT: Duration = Duration::from_millis(80);
+const POST_KEY_WAIT_FOCUSED: Duration = Duration::from_millis(100);
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
 const SELECT_TIMEOUT: Duration = Duration::from_secs(90);
+
+fn valid_keysym(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 32
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
 
 fn home() -> PathBuf {
     std::env::var_os("HOME")
@@ -353,6 +362,113 @@ impl Desktop {
         }
         write_png(path, right - left, bottom - top, &crop).map_err(|e| e.to_string())
     }
+
+    async fn deliver_key(
+        &self,
+        connection: &Connection,
+        header: &Header<'_>,
+        address: &str,
+        key: &str,
+        force_focus: bool,
+    ) -> bool {
+        if !valid_keysym(key) || !reading().await || !from_reader(connection, header).await {
+            return false;
+        }
+        // On Hyprland the list can be up to 10 s old (event socket gone, a refresh failed):
+        // where a key goes is decided on a fresh one, or no key is sent.
+        if let Some(hypr) = &self.hypr
+            && let Err(e) = hypr.refresh().await
+        {
+            eprintln!("[Maprisma Narrator] Hyprland: {e}");
+            return false;
+        }
+        if !self.shown(address) {
+            return false;
+        }
+        // Hyprland hands a key to one window directly when force_focus is false.
+        // SendKeyFocused skips this path so Chromium/Electron/Wine windows that ignore
+        // unfocused send_shortcut still receive real keyboard input safely.
+        if !force_focus
+            && let Some(hypr) = &self.hypr
+        {
+            if !reading().await {
+                return false;
+            }
+            match hypr.send_key(address, key).await {
+                Ok(()) => return true,
+                Err(e) => eprintln!("[Maprisma Narrator] Hyprland key: {e}; trying wtype"),
+            }
+        }
+        let previous = self.focused();
+        let lent = previous.as_deref() != Some(address);
+        let settle = if force_focus {
+            FOCUS_SETTLE_FOCUSED
+        } else {
+            FOCUS_SETTLE
+        };
+        let post_wait = if force_focus {
+            POST_KEY_WAIT_FOCUSED
+        } else {
+            POST_KEY_WAIT
+        };
+        let mut ok = true;
+        if lent {
+            self.hide(true).await;
+            if let Some(kde) = &self.kde {
+                let _ = kde.refresh(Some(address)).await;
+            } else if let Some(hypr) = &self.hypr {
+                if let Err(e) = hypr.activate(address).await {
+                    eprintln!("[Maprisma Narrator] Hyprland focus: {e}");
+                }
+            } else {
+                self.send(Command::Activate(address.to_string()));
+            }
+            let mut waited = Duration::ZERO;
+            while self.focused().as_deref() != Some(address) && waited < FOCUS_WAIT {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                waited += Duration::from_millis(20);
+            }
+            if self.focused().as_deref() == Some(address) {
+                tokio::time::sleep(settle).await;
+            }
+        }
+        // The waits let reading stop, the book leave the screen or the focus move meanwhile:
+        // the focus is checked last, right before the key.
+        ok &= self.shown(address)
+            && reading().await
+            && self.focused().as_deref() == Some(address);
+        if ok {
+            ok = if self.kde.is_some() {
+                let key = key.to_string();
+                tokio::task::spawn_blocking(move || kde::send_key(&key))
+                    .await
+                    .unwrap_or(false)
+            } else {
+                tool(&["wtype", "-s", "20", "-k", key], TOOL_TIMEOUT)
+                    .await
+                    .is_some()
+            };
+        }
+        if lent {
+            // Let the key reach the book before the focus goes back, and only give it back if
+            // nothing else took the focus meanwhile and that window is still on screen.
+            tokio::time::sleep(post_wait).await;
+            if let Some(previous) = previous
+                && self.focused().as_deref() == Some(address)
+                && self.shown(&previous)
+            {
+                if let Some(kde) = &self.kde {
+                    let _ = kde.refresh(Some(&previous)).await;
+                } else if let Some(hypr) = &self.hypr {
+                    let _ = hypr.activate(&previous).await;
+                } else {
+                    self.send(Command::Activate(previous));
+                }
+            }
+            self.hide(false).await;
+        }
+        ok
+    }
 }
 
 #[interface(name = "com.maprisma.Narrator.Desktop")]
@@ -442,9 +558,10 @@ impl Desktop {
             .unwrap_or_default()
     }
 
-    // key: an X keysym name ("Right", "n", "Next") for the book window. Keys only go to the
-    // focused window, so a book in the background gets the focus for a moment and the
-    // window that had it gets it back. Not for a book on another workspace or minimized.
+    // key: an X keysym name ("Right", "n", "Next") for the book window. On Hyprland this
+    // uses send_shortcut directly with no focus flicker; elsewhere the book gets the focus
+    // for a moment and the window that had it gets it back. Not for a book on another
+    // workspace or minimized.
     async fn send_key(
         &self,
         #[zbus(connection)] connection: &Connection,
@@ -452,93 +569,22 @@ impl Desktop {
         address: String,
         key: String,
     ) -> bool {
-        let valid = !key.is_empty()
-            && key.len() <= 32
-            && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if !valid || !reading().await || !from_reader(connection, &header).await {
-            return false;
-        }
-        // On Hyprland the list can be up to 10 s old (event socket gone, a refresh failed):
-        // where a key goes is decided on a fresh one, or no key is sent.
-        if let Some(hypr) = &self.hypr
-            && let Err(e) = hypr.refresh().await
-        {
-            eprintln!("[Maprisma Narrator] Hyprland: {e}");
-            return false;
-        }
-        if !self.shown(&address) {
-            return false;
-        }
-        // Hyprland hands a key to one window directly. Lending the focus and typing with
-        // wtype left Kindle's page standing (a Chrome app window), and reading stopped.
-        if let Some(hypr) = &self.hypr {
-            if !reading().await {
-                return false;
-            }
-            match hypr.send_key(&address, &key).await {
-                Ok(()) => return true,
-                Err(e) => eprintln!("[Maprisma Narrator] Hyprland key: {e}; trying wtype"),
-            }
-        }
-        let previous = self.focused();
-        let lent = previous.as_deref() != Some(address.as_str());
-        let mut ok = true;
-        if lent {
-            self.hide(true).await;
-            if let Some(kde) = &self.kde {
-                let _ = kde.refresh(Some(&address)).await;
-            } else if let Some(hypr) = &self.hypr {
-                if let Err(e) = hypr.activate(&address).await {
-                    eprintln!("[Maprisma Narrator] Hyprland focus: {e}");
-                }
-            } else {
-                self.send(Command::Activate(address.clone()));
-            }
-            let mut waited = Duration::ZERO;
-            while self.focused().as_deref() != Some(address.as_str()) && waited < FOCUS_WAIT {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                waited += Duration::from_millis(20);
-            }
-            if self.focused().as_deref() == Some(address.as_str()) {
-                tokio::time::sleep(FOCUS_SETTLE).await;
-            }
-        }
-        // The waits let reading stop, the book leave the screen or the focus move meanwhile:
-        // the focus is checked last, right before the key.
-        ok &= self.shown(&address)
-            && reading().await
-            && self.focused().as_deref() == Some(address.as_str());
-        if ok {
-            ok = if self.kde.is_some() {
-                let key = key.clone();
-                tokio::task::spawn_blocking(move || kde::send_key(&key))
-                    .await
-                    .unwrap_or(false)
-            } else {
-                tool(&["wtype", "-s", "20", "-k", &key], TOOL_TIMEOUT)
-                    .await
-                    .is_some()
-            };
-        }
-        if lent {
-            // Let the key reach the book before the focus goes back, and only give it back if
-            // nothing else took the focus meanwhile and that window is still on screen.
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            if let Some(previous) = previous
-                && self.focused().as_deref() == Some(address.as_str())
-                && self.shown(&previous)
-            {
-                if let Some(kde) = &self.kde {
-                    let _ = kde.refresh(Some(&previous)).await;
-                } else if let Some(hypr) = &self.hypr {
-                    let _ = hypr.activate(&previous).await;
-                } else {
-                    self.send(Command::Activate(previous));
-                }
-            }
-            self.hide(false).await;
-        }
-        ok
+        self.deliver_key(connection, &header, &address, &key, false)
+            .await
+    }
+
+    // Same auth/reading/shown checks as SendKey, but skips Hyprland's unfocused
+    // send_shortcut and briefly lends focus before sending the key with wtype/KWin,
+    // then cleanly restores focus without cursor warping.
+    async fn send_key_focused(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+        address: String,
+        key: String,
+    ) -> bool {
+        self.deliver_key(connection, &header, &address, &key, true)
+            .await
     }
 
     fn open_settings(&self) {
@@ -719,5 +765,15 @@ mod tests {
         assert_eq!(data_home_from(Some("relative".into()), home), PathBuf::from("/h/.local/share"));
         // The reader runtime stays where setup puts it, even with a custom XDG_DATA_HOME.
         assert_eq!(helper_in(home), PathBuf::from("/h/.local/share/kindle-reader/app/cosmic_desktop.py"));
+    }
+
+    #[test]
+    fn keysym_validation() {
+        for ok in ["Right", "Left", "Next", "Page_Down", "Prior", "Page_Up", "space", "n"] {
+            assert!(valid_keysym(ok), "{ok}");
+        }
+        for bad in ["", "Right; rm -rf /", "a b", "Right\n", "a".repeat(33).as_str()] {
+            assert!(!valid_keysym(bad), "{bad}");
+        }
     }
 }

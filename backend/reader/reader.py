@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -36,9 +37,49 @@ CONFIG = HOME / '.config/kindle-reader/settings.json'
 RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'kindle-reader'
 # The focused window, screenshots, area selection and keys come from the COSMIC desktop service (cosmic_desktop.py).
 DESKTOP = [sys.executable, str(Path(__file__).with_name('cosmic_desktop.py'))]
-# Focused when reading starts, but never the book: the settings window and the panel.
+# Focused when reading starts, but never the book: the settings window, panels, and launchers.
 NOT_BOOKS = {'com.maprisma.Narrator', 'maprisma-narrator', 'com.system76.CosmicPanel',
-             'com.system76.CosmicLauncher', 'com.system76.CosmicAppLibrary'}
+             'com.system76.CosmicLauncher', 'com.system76.CosmicAppLibrary',
+             'plasmashell', 'krunner', 'waybar', 'wofi', 'rofi', 'vicinae', 'maprisma-launcher'}
+_NOT_BOOKS_LOWER = {c.lower() for c in NOT_BOOKS}
+WINDOW_ADDR_RE = re.compile(r'\{?[0-9A-Za-z_-]{1,64}\}?')
+KOKORO_VARIANTS = ('full', 'fp16', 'int8')
+# Terminals, editors, IDEs, and Maprisma Narrator itself are never Kindle reader windows,
+# even when their title mentions "kindle" (e.g. editing kindle-reader source code).
+NON_READER_CLASSES = {
+    'alacritty', 'kitty', 'ghostty', 'foot', 'wezterm', 'konsole',
+    'org.kde.konsole', 'com.mitchellh.ghostty', 'org.wezfurlong.wezterm',
+    'gnome-terminal', 'org.gnome.terminal', 'org.gnome.console',
+    'cosmic-term', 'com.system76.cosmicterm',
+    'code', 'code-oss', 'vscodium', 'cursor', 'zed', 'dev.zed.zed',
+    'nvim', 'neovim', 'vim', 'gvim', 'emacs', 'obsidian',
+    'maprisma-narrator', 'com.maprisma.narrator',
+}
+# Known Chromium/Chrome/Brave/Edge PWA app IDs for Kindle Cloud Reader.
+KINDLE_APP_IDS = (
+    'klmgdcdnnefbfkpmkcmocagbihobefnh',
+)
+
+
+def is_kindle_window(title, cls):
+    """True when (title, cls) identifies a Kindle reader window (PWA, browser tab, or Wine app),
+    keeping title and class separate and excluding terminals, editors, and IDEs."""
+    t = (title or '').strip().lower()
+    c = (cls or '').strip().lower()
+    if c:
+        base = c.removesuffix('.desktop')
+        last = base.rsplit('.', 1)[-1]
+        if base in NON_READER_CLASSES or last in NON_READER_CLASSES or base.startswith('jetbrains-'):
+            return False
+    if any(app_id in c for app_id in KINDLE_APP_IDS):
+        return True
+    if 'read.amazon.' in c or 'read.amazon.' in t:
+        return True
+    if 'kindle.exe' in c or 'kindle.exe' in t:
+        return True
+    if 'kindle' in c or 'kindle' in t:
+        return True
+    return False
 QWEN_MODEL_DIR = Path(os.environ.get('QWEN_TTS_MODEL_DIR', DATA / 'models/Qwen3-TTS-1.7B'))
 VOICES = {
     'piper-custom': ('Custom Piper voice', 'piper', 'custom'),
@@ -61,6 +102,198 @@ for _code, (_family, _phonemes, _voices) in KOKORO.items():
 # Piper voices installed by guided setup (one per language) are ordinary voices too.
 for _code, (_prefix, _file, *_rest) in PIPER.items():
     VOICES['piper-' + _code] = (_file.split('-')[1].replace('_', ' ').title() + ' · Piper', 'piper', 'managed:' + _code)
+
+
+def _piper_extra_entries():
+    """Yield (voice_id, lang, filename, label) from languages.PIPER_EXTRA when present."""
+    extra = getattr(languages, 'PIPER_EXTRA', None)
+    if not isinstance(extra, dict):
+        return
+
+    def parse_item(vid, item, default_lang=None):
+        if isinstance(item, dict):
+            filename = item.get('file') or item.get('model') or item.get('filename') or ''
+            lang = item.get('language') or item.get('lang') or default_lang or (filename[:2].lower() if len(filename) >= 2 else '')
+            label = item.get('label') or ''
+        elif isinstance(item, (tuple, list)):
+            filename = next((x for x in item if isinstance(x, str) and x.endswith('.onnx')), '')
+            lang = default_lang
+            if not lang:
+                if item and isinstance(item[0], str) and len(item[0]) == 2 and languages.valid(item[0]):
+                    lang = item[0]
+                elif len(filename) >= 2 and languages.valid(filename[:2].lower()):
+                    lang = filename[:2].lower()
+                elif isinstance(vid, str) and '_' in vid and languages.valid(vid.split('_', 1)[0]):
+                    lang = vid.split('_', 1)[0]
+            label = ''
+            for x in item:
+                if not isinstance(x, str) or x in (lang, filename) or '/' in x or x.endswith('.onnx'):
+                    continue
+                if len(x) == 64 and all(c in '0123456789abcdef' for c in x.lower()):
+                    continue
+                label = x
+                break
+        else:
+            return None
+        if not filename or not lang:
+            return None
+        if not label:
+            parts = filename.split('-')
+            label = parts[1].replace('_', ' ').title() if len(parts) > 1 else Path(filename).stem
+        if 'piper' not in label.lower():
+            label = label + ' · Piper'
+        return str(vid), lang, filename, label
+
+    for key, val in extra.items():
+        if isinstance(val, dict) and not any(k in val for k in ('file', 'model', 'filename')):
+            for sub_id, sub_val in val.items():
+                parsed = parse_item(sub_id, sub_val, default_lang=key if languages.valid(key) else None)
+                if parsed:
+                    yield parsed
+        elif isinstance(val, list) and val and isinstance(val[0], (dict, tuple, list)):
+            for idx, sub_val in enumerate(val):
+                sub_id = sub_val.get('id', f'{key}_{idx}') if isinstance(sub_val, dict) else f'{key}_{idx}'
+                parsed = parse_item(sub_id, sub_val, default_lang=key if languages.valid(key) else None)
+                if parsed:
+                    yield parsed
+        else:
+            parsed = parse_item(key, val)
+            if parsed:
+                yield parsed
+
+
+for _vid, _lang, _file, _label in _piper_extra_entries():
+    _key = 'piper-' + _vid
+    if _key not in VOICES:
+        VOICES[_key] = (_label, 'piper', f'managed-extra:{_lang}:{_file}')
+
+
+def _managed_extra_settings(filename):
+    managed = dict(
+        piper_runner=str(DATA / 'piper-runtime/bin/piper'),
+        piper_model=str(DATA / 'piper-voices' / filename),
+        piper_config=str(DATA / 'piper-voices' / (filename + '.json')),
+    )
+    if engine_ready(managed, 'piper'):
+        return managed
+    legacy = dict(
+        piper_runner=str(DATA / 'venv/bin/piper'),
+        piper_model=str(DATA / 'voices' / filename),
+        piper_config=str(DATA / 'voices' / (filename + '.json')),
+    )
+    return legacy if engine_ready(legacy, 'piper') else managed
+
+
+def _custom_kokoro_voices():
+    """Discover user-added Kokoro voice files (.npz / .bin) under DATA/kokoro/voices
+    or custom voice files under DATA/kokoro/ (excluding built-in voice bundles)."""
+    found = {}
+    builtin = {'voices-v1.0.bin', 'voices-v1.0.npz', 'voices-martin.npz'}
+    for folder in (DATA / 'kokoro/voices', DATA / 'kokoro'):
+        if not folder.is_dir():
+            continue
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError:
+            continue
+        for path in entries:
+            if not path.is_file() or path.suffix.lower() not in ('.npz', '.bin'):
+                continue
+            if folder == DATA / 'kokoro' and (path.name in builtin or path.name.startswith('voices-')):
+                continue
+            try:
+                if path.stat().st_size <= 0:
+                    continue
+            except OSError:
+                continue
+            slug = re.sub(r'[^A-Za-z0-9_-]+', '_', path.stem).strip('_')
+            if not slug:
+                continue
+            key = 'kokoro-custom-' + slug
+            if key not in found and key not in VOICES:
+                label = path.stem.replace('_', ' ').replace('-', ' ').title() + ' · Custom · Kokoro'
+                found[key] = (label, 'kokoro', 'custom-file:' + str(path))
+    return found
+
+
+def _all_voices():
+    merged = dict(VOICES)
+    for vid, lang, filename, label in _piper_extra_entries():
+        key = 'piper-' + vid
+        if key not in merged:
+            merged[key] = (label, 'piper', f'managed-extra:{lang}:{filename}')
+    merged.update(_custom_kokoro_voices())
+    return merged
+
+
+def _call_optional(fn, *candidate_args):
+    if not callable(fn):
+        return []
+    try:
+        sig = inspect.signature(fn)
+        params = [p for p in sig.parameters.values()
+                  if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+        args = candidate_args if has_varargs else candidate_args[:len(params)]
+        return fn(*args)
+    except Exception:
+        return []
+
+
+def _kokoro_packs_payload(settings=None):
+    catalog_fn = getattr(languages, 'kokoro_pack_catalog', None)
+    if not callable(catalog_fn):
+        return []
+    try:
+        import kokoro_updates
+        variant_fn = getattr(kokoro_updates, 'installed_variant', None)
+    except Exception:
+        variant_fn = None
+    installed_map = {}
+    active_variants = {}
+    for family in ('de', 'en'):
+        key = next((k for k, v in VOICES.items() if v[1] == 'kokoro' and kokoro_voice_language(v[2]) == family), None)
+        installed_map[family] = bool(key and voice_is_available(key, settings))
+        if callable(variant_fn):
+            try:
+                active_variants[family] = variant_fn(family)
+            except Exception:
+                active_variants[family] = None
+    try:
+        return catalog_fn(installed_map=installed_map, active_variants=active_variants)
+    except TypeError:
+        return _call_optional(catalog_fn, installed_map, active_variants)
+    except Exception:
+        return []
+
+
+def _piper_voices_payload(language):
+    voices_fn = getattr(languages, 'piper_voices_for', None)
+    if not callable(voices_fn):
+        return []
+    ordered = []
+    seen = set()
+    for code in [language, 'de', *sorted(PIPER)]:
+        if code in PIPER and code not in seen:
+            seen.add(code)
+            ordered.append(code)
+    result = []
+    for code in ordered:
+        try:
+            items = voices_fn(code)
+        except Exception:
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            entry = dict(item)
+            filename = entry.get('filename') or ''
+            if filename:
+                entry['installed'] = engine_ready(_managed_extra_settings(filename), 'piper')
+            result.append(entry)
+    return result
+
+
 DEFAULTS = dict(audio_output='auto', voice='kokoro-martin', speed=1.0, language=languages.default_language(), follow=True, kindle_crop=True, pdf_page_area=True, auto_page_turn=True, kindle_area=None, highlight=True, provider='Local', online_endpoint='https://api.openai.com/v1', online_model='', online_voice='alloy', remember_token=False, piper_runner=str(DATA / 'venv/bin/piper'), piper_model='', piper_config='', qwen_runner=str(HOME / '.local/bin/llama-tts'), qwen_model=str(QWEN_MODEL_DIR / 'Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf'), qwen_projection=str(QWEN_MODEL_DIR / 'mmproj-Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf'), qwen_speaker='',
                 translate_to='', translator='llm', translator_endpoint='http://127.0.0.1:8080/v1',
                 translator_model='', remember_translator_token=False)
@@ -79,7 +312,7 @@ def speech_language(settings):
 
 def voice_is_available(key, settings=None):
     """Offer only voices with their own usable engine and required assets."""
-    entry = VOICES.get(key)
+    entry = _all_voices().get(key)
     if not entry:
         return False
     _, engine, reference = entry
@@ -102,11 +335,18 @@ def voice_is_available(key, settings=None):
             return False
         if not all(importlib.util.find_spec(name) is not None for name in ('kokoro_onnx', 'soundfile', 'onnxruntime')):
             return False
+        if reference.startswith('custom-file:'):
+            voice_file = Path(reference.split(':', 1)[1])
+            return present(voice_file) and any(
+                all(present(path) for path in model_paths(fam)) for fam in ('en', 'de'))
         if kokoro_voice_language(reference) == 'ja' and not all(importlib.util.find_spec(name) for name in languages.JAPANESE_MODULES):
             return False
         return all(present(path) for path in model_paths(kokoro_voice_language(reference) or 'en'))
     if engine == 'piper' and reference.startswith('managed:'):
         return engine_ready(installed_settings(DATA, reference.split(':', 1)[1]), 'piper')
+    if engine == 'piper' and reference.startswith('managed-extra:'):
+        filename = reference.split(':', 2)[2]
+        return engine_ready(_managed_extra_settings(filename), 'piper')
     if engine == 'piper':
         return executable(DATA / 'venv/bin/piper') and all(present(DATA / 'voices' / name) for name in (reference, reference + '.json'))
     if engine == 'qwen':
@@ -119,6 +359,7 @@ def voice_is_available(key, settings=None):
 
 
 def available_voices(language=None, settings=None):
+    all_voices = _all_voices()
     def matches(value):
         _, engine, reference = value
         if not language:
@@ -129,12 +370,17 @@ def available_voices(language=None, settings=None):
             # A custom Piper voice speaks the language in its file name (nl_NL-…); unknown names stay offered.
             match = re.match(r'([a-z]{2})_', Path((settings or {}).get('piper_model') or '').name)
             return not match or match.group(1) == language
+        if engine == 'kokoro' and reference.startswith('custom-file:'):
+            return language in KOKORO
         if engine == 'kokoro':
             return kokoro_voice_language(reference) == language
         if reference.startswith('managed:'):
             return reference.split(':', 1)[1] == language
+        if reference.startswith('managed-extra:'):
+            return reference.split(':', 2)[1] == language
         return reference.startswith(language + '_')
-    result = {key: value for key, value in VOICES.items() if (voice_is_available(key, settings) if settings is not None else voice_is_available(key)) and matches(value)}
+    result = {key: value for key, value in all_voices.items()
+              if (voice_is_available(key, settings) if settings is not None else voice_is_available(key)) and matches(value)}
     if settings and 'piper-custom' in result:
         model = Path(settings.get('piper_model') or '').name
         label = next((piper_file.split('-')[1].replace('_', ' ').title() + ' · ' + languages.name(code) + ' · Piper'
@@ -263,6 +509,21 @@ def strip_page_numbers(text):
     return '\n'.join(lines)
 
 
+KINDLE_FOOTER = re.compile(
+    r'^(?:'
+    r'(?:position|seite)\s+\d[\d.,]*\s+von\s+\d[\d.,]*(?:\s*[·•|–—-]?\s*\d{1,3}%)?'
+    r'|noch\s+(?:\d+\s*(?:std\.?|stunden?)\s*(?:und\s*)?)?\d+\s*min\.?\s+im\s+(?:kapitel|buch)'
+    r'|(?:location|loc\.?|page)\s+\d[\d.,]*\s+of\s+\d[\d.,]*(?:\s*[·•|–—-]?\s*\d{1,3}%)?'
+    r'|\d+\s+(?:hr\.?\s+\d+\s+)?mins?\s+left\s+in\s+(?:chapter|book)'
+    r'|learning\s+reading\s+speed(?:\.{0,3}|…)?'
+    r'|(?:emplacement|page)\s+\d[\d.,]*\s+sur\s+\d[\d.,]*(?:\s*[·•|–—-]?\s*\d{1,3}%)?'
+    r'|(?:posici[oó]n|p[aá]gina)\s+\d[\d.,]*\s+de\s+\d[\d.,]*(?:\s*[·•|–—-]?\s*\d{1,3}%)?'
+    r'|\d{1,3}\s*%'
+    r')\s*$',
+    re.IGNORECASE,
+)
+
+
 def clean_text(text):
     # Keep words and punctuation; fix hyphenated line wrapping.
     text = text.replace('\x0c', '').replace('\u00ad', '')
@@ -276,8 +537,8 @@ def clean_text(text):
         filtered = []
         for line in lines:
             line_str = line.strip()
-            # Ignore Kindle footer progress bar and pure symbol/divider lines
-            if re.match(r'^Position \d+ von \d+', line_str):
+            # Ignore Kindle footer progress lines (DE/EN/FR/ES, percentages) and pure symbol/divider lines
+            if KINDLE_FOOTER.match(line_str):
                 continue
             if re.match(r'^[—\s\-=_.*#~]+$', line_str) and len(line_str) > 2:
                 continue
@@ -380,7 +641,17 @@ def same_text(a, b, threshold=0.90):
         return True
     if not a or not b:
         return False
-    return bool(difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= threshold)
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    if sm.ratio() >= threshold:
+        return True
+    # Short headings (e.g. "Chapter 4" vs "Chapter 4.") can dip below 0.90 from 1-char
+    # OCR jitter; treat 1-char edits as the same unless digits changed (e.g. "Chapter 4" -> "Chapter 5").
+    max_len = max(len(a), len(b))
+    if max_len >= 4 and max_len <= 24 and abs(len(a) - len(b)) <= 1 and re.findall(r'\b\d+\b', a) == re.findall(r'\b\d+\b', b):
+        matched = sum(block.size for block in sm.get_matching_blocks())
+        if max_len - matched <= 1:
+            return True
+    return False
 
 
 class Task(QObject):
@@ -490,10 +761,14 @@ class Reader(QObject):
         self.enabled = self.paused = self.scanning = False
         self.status = 'Off'
         self.target = ''
-        self.pending_window = None
         self.image_candidate = None
         self.ocr_image = None
         self.capture_stable = False
+        self.turning_in_flight = False
+        self.turn_unstable_since = None
+        self.page_turned_at = None
+        self.pdf_turned_at = None
+        self.turn_retries = 0
         self.target_title = ''
         self.target_class = ''
         self.last_text = self.candidate = ''
@@ -525,6 +800,8 @@ class Reader(QObject):
         self.read_action = self.menu.addAction('Read active window again', lambda: self.read_again(repin=True))
         # Fixed label and always enabled: Launch & Bind binds entries by label and skips disabled ones.
         self.pause_action = self.menu.addAction('Pause / resume', self.pause)
+        self.next_page_action = self.menu.addAction('Next page', lambda: self.turn_page_manual('next'))
+        self.prev_page_action = self.menu.addAction('Previous page', lambda: self.turn_page_manual('prev'))
         self.menu.addSeparator()
         self.select_area_action = self.menu.addAction('Select reading area…', self.select_area)
         self.clear_area_action = self.menu.addAction('Reset area (Full window)', self.clear_area)
@@ -729,8 +1006,9 @@ class Reader(QObject):
         self.speech_tasks.clear()
         for task in list(self.tasks):
             task.cancel()
-        # Cancelled OCR callbacks cannot clear this flag themselves.
+        # Cancelled OCR / page-turn callbacks cannot clear these flags themselves.
         self.scanning = False
+        self.turning_in_flight = False
         try:
             subprocess.run(['pkill', '-9', '-u', str(os.getuid()), '-f', str(RUNTIME / 'mpv.sock')],
                            stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
@@ -771,9 +1049,10 @@ class Reader(QObject):
         for task in list(self.tasks):
             task.cancel()
         self.scanning = False
+        self.turning_in_flight = False
+        self.turn_unstable_since = None
         self.target = self.last_text = self.candidate = ''
         self.target_title = self.target_class = ''
-        self.pending_window = None
         self.image_candidate = self.ocr_image = None
         self.capture_stable = False
         self.page_turned_at = None
@@ -807,6 +1086,8 @@ class Reader(QObject):
             self.page_turned_at = None
             self.pdf_turned_at = None
             self.turn_retries = 0
+            self.turn_unstable_since = None
+            self.turning_in_flight = False
             self.stop_speech()
             self.paused = False
             self.last_text = self.candidate = ''
@@ -883,23 +1164,23 @@ class Reader(QObject):
         try:
             clients = json.loads(clients_json)
             for win in clients:
-                cls = win.get('class', '').lower()
-                title = win.get('title', '').lower()
-                if 'kindle' in (title + cls) or 'klmgdcdnnefbfkpmkcmocagbihobefnh' in cls:
+                if win.get('shown') is False:
+                    continue
+                if is_kindle_window(win.get('title', ''), win.get('class', '')):
                     wx, wy = win['at']
                     ww, wh = win['size']
-                    if wx <= cx < wx + ww and wy <= cy < wy + wh:
+                    if ww > 0 and wh > 0 and wx <= cx < wx + ww and wy <= cy < wy + wh:
                         kindle_win = win
                         break
             if not kindle_win and self.is_kindle_target():
                 for win in clients:
-                    if win.get('address') == self.target:
+                    if win.get('address') == self.target and win.get('shown') is not False:
                         kindle_win = win
                         break
         except Exception:
             pass
 
-        if kindle_win:
+        if kindle_win and kindle_win['size'][0] > 0 and kindle_win['size'][1] > 0:
             wx, wy = kindle_win['at']
             ww, wh = kindle_win['size']
             # Window-relative proportions (0.0 to 1.0)
@@ -908,6 +1189,9 @@ class Reader(QObject):
             rw = min(1.0 - rx, w / ww)
             rh = min(1.0 - ry, h / wh)
             self.settings['kindle_area'] = [round(rx, 4), round(ry, 4), round(rw, 4), round(rh, 4)]
+            # Clear fixed screen custom_area so got_window() uses window-relative kindle_area
+            # + capture-window (surviving window moves, resizes, and overlaps).
+            self.custom_area = None
             self.save()
             msg = f'Reading area set & memorized for Kindle ({round(rw*100)}% × {round(rh*100)}%)'
         else:
@@ -937,14 +1221,14 @@ class Reader(QObject):
         return viewer_keys(self.target_class, self.target_title)
 
     def is_kindle_target(self):
-        title = (self.target_title or '').lower()
-        cls = (self.target_class or '').lower()
-        return 'kindle' in (title + cls) or 'klmgdcdnnefbfkpmkcmocagbihobefnh' in cls
+        return is_kindle_window(self.target_title, self.target_class)
 
     def scan(self):
-        if getattr(self, 'testing_voice', False) or not self.enabled or self.paused or self.scanning or self.menu.isVisible():
+        if (getattr(self, 'testing_voice', False) or not self.enabled or self.paused or
+                self.scanning or getattr(self, 'turning_in_flight', False) or self.menu.isVisible()):
             return
-        if not self.settings['follow'] and self.last_text and self.status not in ('Waiting for the reading window', 'Turning to next page…', TURN_BY_HAND):
+        if not self.settings['follow'] and self.last_text and self.status not in (
+                'Waiting for the reading window', 'Turning to next page…', 'Turning to previous page…', TURN_BY_HAND):
             if self.target:
                 # No new pages, but closing the book still ends reading.
                 self.scanning = True
@@ -982,24 +1266,6 @@ class Reader(QObject):
         self.set_enabled(False)
         desktop_notify('Maprisma Narrator', 'Stopped: the reading window was closed', timeout=2000)
 
-    def check_window_focus(self, code, out, err):
-        if code:
-            return
-        try:
-            window = json.loads(out)
-            address = window.get('address', '')
-            geometry = (window.get('at'), window.get('size'))
-            if address == self.target and geometry != self.capture_window_geometry:
-                # Existing focus poll also detects moves/resizes: old boxes are invalid.
-                self.overlay.show([])
-                self.audio_highlights.clear()
-                self.highlight_queue = [[] for _ in self.queue]
-            if address and address != self.target:
-                # Use the same confirmed focus transition as normal OCR scans.
-                self.scan()
-        except Exception:
-            pass
-
     def got_window(self, code, out, err):
         if code:
             self.scanning = False
@@ -1016,7 +1282,8 @@ class Reader(QObject):
                 # The book window was closed: reading it is over.
                 self.book_closed()
                 return
-            if not address or window.get('pid') == os.getpid() or window.get('class') in NOT_BOOKS:
+            win_class = window.get('class', '')
+            if not address or window.get('pid') == os.getpid() or win_class in NOT_BOOKS or win_class.lower() in _NOT_BOOKS_LOWER:
                 self.scanning = False
                 return
             x, y = window['at']
@@ -1131,6 +1398,7 @@ class Reader(QObject):
             return
         if digest == self.ocr_image:
             self.scanning = False
+            self.turn_unstable_since = None
             turned = getattr(self, 'pdf_turned_at', None)
             if turned and time.monotonic() - turned > 3 and not self.is_speaking():
                 # A PDF page turn that changes nothing: the last page was read.
@@ -1142,7 +1410,7 @@ class Reader(QObject):
                 return
             if getattr(self, 'status', '') == 'Turning to next page…' and not self.is_speaking():
                 page_turned = getattr(self, 'page_turned_at', None)
-                if page_turned and time.monotonic() - page_turned >= 1.2:
+                if page_turned and time.monotonic() - page_turned >= 1.0:
                     retries = getattr(self, 'turn_retries', 0)
                     if retries < 2:
                         self.turn_retries = retries + 1
@@ -1151,20 +1419,54 @@ class Reader(QObject):
                               file=sys.stderr, flush=True)
                         self.do_page_turn()
                         return
-                    if time.monotonic() - page_turned >= 3:
+                    if time.monotonic() - page_turned >= 2.5:
                         self.page_turn_missed()
                         return
+            if getattr(self, 'status', '') == 'Turning to previous page…' and not self.is_speaking():
+                page_turned = getattr(self, 'page_turned_at', None)
+                if page_turned and time.monotonic() - page_turned >= 2.5:
+                    self.page_turned_at = None
+                    self.pdf_turned_at = None
+                    self.update('On — waiting for a new page')
+                    return
             if self.status == 'Waiting for the reading window' and not self.is_speaking():
                 self.on_page_finished()
             return
         if digest != self.image_candidate:
             self.image_candidate = digest
-            self.scanning = False
-            epoch = self.epoch
-            QTimer.singleShot(100, lambda: self.scan() if self.epoch == epoch else None)
-            return
+            turning = (getattr(self, 'page_turned_at', None) is not None or
+                       getattr(self, 'pdf_turned_at', None) is not None or
+                       getattr(self, 'status', '') in ('Turning to next page…', 'Turning to previous page…'))
+            if turning:
+                now = time.monotonic()
+                since = getattr(self, 'turn_unstable_since', None)
+                if since is None:
+                    self.turn_unstable_since = now
+                    self.scanning = False
+                    epoch = self.epoch
+                    QTimer.singleShot(100, lambda: self.scan() if self.epoch == epoch else None)
+                    return
+                if now - since < 1.5:
+                    self.scanning = False
+                    epoch = self.epoch
+                    QTimer.singleShot(100, lambda: self.scan() if self.epoch == epoch else None)
+                    return
+                # Continuous subtle animation during a turn (fade/progress bar): proceed with OCR
+                # after 1.5 s instead of stalling forever on exact SHA-256 instability.
+                self.turn_unstable_since = None
+            else:
+                self.turn_unstable_since = None
+                self.scanning = False
+                epoch = self.epoch
+                QTimer.singleShot(100, lambda: self.scan() if self.epoch == epoch else None)
+                return
+        else:
+            self.turn_unstable_since = None
         self.capture_stable = True
-        args = ['tesseract', RUNTIME / 'ocr.png', RUNTIME / 'ocr', '--psm', '6']
+        # Automatic page segmentation (--psm 3) for Kindle properly handles both single-column
+        # and 2-column spreads; keep --psm 6 for other windows.
+        is_kindle = self.is_kindle_target() if hasattr(self, 'is_kindle_target') else False
+        args = ['tesseract', RUNTIME / 'ocr.png', RUNTIME / 'ocr', '--psm', '3' if is_kindle else '6']
         ocr_language = languages.ocr_language(self.settings['language'])
         if (DATA / 'tessdata' / (ocr_language + '.traineddata')).is_file():
             args += ['--tessdata-dir', DATA / 'tessdata']
@@ -1187,32 +1489,43 @@ class Reader(QObject):
             return
         turning = (getattr(self, 'pdf_turned_at', None) is not None or
                    getattr(self, 'page_turned_at', None) is not None or
-                   getattr(self, 'status', '') == 'Turning to next page…')
+                   getattr(self, 'status', '') in ('Turning to next page…', 'Turning to previous page…'))
         min_chars = 2 if turning and getattr(self, 'last_text', '') else 12
         if len(re.findall(r'\w', text)) < min_chars:
             if (turning and not self.is_speaking() and
                     getattr(self, 'image_candidate', None) not in (None, getattr(self, 'ocr_image', None))):
                 # A blank or illustration page after a turn: move on to the next page.
                 self.ocr_image = getattr(self, 'image_candidate', None)
-                self.on_page_finished()
+                if getattr(self, 'status', '') != 'Turning to previous page…':
+                    self.on_page_finished()
                 return
             if not self.is_speaking():
                 self.update('Waiting for readable text')
             return
         self.ocr_image = getattr(self, 'image_candidate', None)
 
-        # Idle or waiting for next page. After a PDF page turn the page did change, even if
-        # its text is nearly the same (slides that reveal content step by step).
-        just_turned = getattr(self, 'pdf_turned_at', None) is not None
-        if same_text(text, self.last_text, threshold=0.90) and not (just_turned and text != self.last_text):
+        # Idle or waiting for next page. After a page turn (PDF or Kindle), a genuinely changed
+        # short heading (e.g. "Chapter 10" -> "Chapter 11") or step-by-step slide reveal should be
+        # read, whereas 1-char OCR jitter on an unchanged page still counts as unchanged.
+        just_turned = (getattr(self, 'pdf_turned_at', None) is not None or
+                       getattr(self, 'page_turned_at', None) is not None)
+        same = same_text(text, self.last_text, threshold=0.90)
+        if same and just_turned and text != self.last_text:
+            a_norm, b_norm = ' '.join(text.split()), ' '.join(self.last_text.split())
+            jitter = (len(a_norm) >= 20 and len(b_norm) >= 20 and
+                      abs(len(a_norm) - len(b_norm)) <= 1 and
+                      difflib.SequenceMatcher(None, a_norm, b_norm, autojunk=False).ratio() >= 0.98)
+            if not jitter:
+                same = False
+        if same:
             self.candidate = ''
-            if just_turned and not self.is_speaking():
-                # Same text on the new page (e.g. two blank pages): nothing to read, turn on.
+            if getattr(self, 'pdf_turned_at', None) is not None and not self.is_speaking():
+                # Same text on the new PDF page (e.g. two identical pages): nothing to read, turn on.
                 self.on_page_finished()
                 return
             if getattr(self, 'status', '') == 'Turning to next page…' and not self.is_speaking():
                 page_turned = getattr(self, 'page_turned_at', None)
-                if page_turned and time.monotonic() - page_turned >= 1.2:
+                if page_turned and time.monotonic() - page_turned >= 1.0:
                     retries = getattr(self, 'turn_retries', 0)
                     if retries < 2:
                         self.turn_retries = retries + 1
@@ -1221,8 +1534,15 @@ class Reader(QObject):
                               file=sys.stderr, flush=True)
                         self.do_page_turn()
                         return
-                    if time.monotonic() - page_turned >= 3:
+                    if time.monotonic() - page_turned >= 2.5:
                         self.page_turn_missed()
+                return
+            if getattr(self, 'status', '') == 'Turning to previous page…' and not self.is_speaking():
+                page_turned = getattr(self, 'page_turned_at', None)
+                if page_turned and time.monotonic() - page_turned >= 2.5:
+                    self.page_turned_at = None
+                    self.pdf_turned_at = None
+                    self.update('On — waiting for a new page')
                 return
             if getattr(self, 'status', '') == 'Waiting for the reading window' and not self.is_speaking():
                 self.on_page_finished()
@@ -1240,6 +1560,7 @@ class Reader(QObject):
         self.pdf_turned_at = None
         self.page_turned_at = None
         self.turn_retries = 0
+        self.turn_unstable_since = None
         self.candidate = ''
         self.stop_speech()
         self.queue = page_chunks(text)
@@ -1324,12 +1645,17 @@ class Reader(QObject):
     def synthesize_chunk(self, text, wav_file, txt_file):
         txt_file.write_text(text)
 
-        _, engine, reference = VOICES[self.settings['voice']]
+        _, engine, reference = _all_voices()[self.settings['voice']]
         online_payload = None
         custom_files = engine_files(self.settings, engine) if reference == 'custom' else None
         if reference.startswith('managed:'):
             managed = installed_settings(DATA, reference.split(':', 1)[1])
             custom_files = [Path(managed['piper_runner']), Path(managed['piper_model']), Path(managed['piper_config'])]
+        elif reference.startswith('managed-extra:'):
+            managed = _managed_extra_settings(reference.split(':', 2)[2])
+            custom_files = [Path(managed['piper_runner']), Path(managed['piper_model']), Path(managed['piper_config'])]
+        elif engine == 'kokoro' and reference.startswith('custom-file:'):
+            reference = reference.split(':', 1)[1]
         if self.settings.get('provider', 'Local') == 'Online':
             args = [sys.executable, Path(__file__).with_name('online_provider.py')]
             online_payload = json.dumps({'settings': self.settings, 'token': self.online_token, 'input': str(txt_file), 'output': str(wav_file)})
@@ -1494,8 +1820,10 @@ class Reader(QObject):
             for task in list(getattr(self, 'tasks', set()) - getattr(self, 'speech_tasks', set())):
                 task.cancel()
             self.scanning = False
+            self.turning_in_flight = False
+            self.turn_unstable_since = None
             self.candidate = ''
-            if getattr(self, 'status', '') != 'Turning to next page…':
+            if getattr(self, 'status', '') not in ('Turning to next page…', 'Waiting for the reading window'):
                 self.turn_retries = 0
             self.update('Turning to next page…')
             epoch = self.epoch
@@ -1509,27 +1837,50 @@ class Reader(QObject):
         itself again after it (stopping here made a manual turn read nothing)."""
         self.page_turned_at = None
         self.turn_retries = 0
+        self.turning_in_flight = False
+        self.turn_unstable_since = None
         print('Reader page turn missed: waiting for a page turned by hand', file=sys.stderr, flush=True)
         self.update(TURN_BY_HAND)
         desktop_notify('Maprisma Narrator', 'The page did not turn. Turn it yourself and reading goes on.',
                        level='warning', timeout=4000)
 
     def do_page_turn(self):
-        if not self.enabled or self.paused or not self.target:
+        if not self.enabled or self.paused or not self.target or getattr(self, 'turning_in_flight', False):
             return
-        # The desktop lends the book the focus for the key when it is in the background.
-        keys = self.pdf_keys()
-        # A page that continues below the window is scrolled first; otherwise next page.
-        key = (keys[1] if getattr(self, 'pdf_cut_off', False) else keys[0]) if keys else 'Right'
-        if not re.fullmatch(r'[0-9A-Za-z_-]{1,64}', str(self.target)):
+        if not WINDOW_ADDR_RE.fullmatch(str(self.target)):
             self.update('Waiting for the reading window')
             return
-        Task(self, [*DESKTOP, 'send-key', self.target, key], self.page_turn_sent, timeout=3)
+        keys = self.pdf_keys()
+        if keys:
+            # A page that continues below the window is scrolled first; otherwise next page.
+            cmd = 'send-key'
+            key = keys[1] if getattr(self, 'pdf_cut_off', False) else keys[0]
+        else:
+            # Escalating 3-step strategy for Kindle (and generic targets):
+            # 0: send-key Right (fast, zero focus flicker on Hyprland)
+            # 1: send-key Next  (Page Down — works even when a Kindle toolbar button traps Right)
+            # 2: send-key-focused Right (briefly lends focus so Chromium/Electron/Wine gets real input)
+            retries = getattr(self, 'turn_retries', 0)
+            if retries == 0:
+                cmd, key = 'send-key', 'Right'
+            elif retries == 1:
+                cmd, key = 'send-key', 'Next'
+            else:
+                cmd, key = 'send-key-focused', 'Right'
+        self.turning_in_flight = True
+        Task(self, [*DESKTOP, cmd, self.target, key], self.page_turn_sent, timeout=3)
 
     def page_turn_sent(self, code, out, err):
+        self.turning_in_flight = False
         if not self.enabled or self.paused:
             return
         if code:
+            retries = getattr(self, 'turn_retries', 0) + 1
+            self.turn_retries = retries
+            if retries >= 2:
+                print('Reader page turn failed repeatedly: ' + err.strip(), file=sys.stderr, flush=True)
+                self.page_turn_missed()
+                return
             # On another workspace or minimized: turn when it is back on screen.
             print('Reader page turn deferred: ' + err.strip(), file=sys.stderr, flush=True)
             self.update('Waiting for the reading window')
@@ -1540,6 +1891,90 @@ class Reader(QObject):
         # Scan early; the second matching OCR capture still confirms stability.
         epoch = self.epoch
         QTimer.singleShot(250, lambda: self.scan() if self.epoch == epoch else None)
+
+    def turn_page_manual(self, direction):
+        """User-requested page turn ('next' or 'prev'): stop current speech, send key to
+        the target (or active) window, and trigger a quick rescan on the new page."""
+        if direction not in ('next', 'prev'):
+            raise ValueError('Unknown page direction')
+        if not self.enabled:
+            self.set_enabled(True, notify=False)
+        self.stop_speech()
+        self.paused = False
+        self.candidate = ''
+        self.image_candidate = None
+        self.capture_stable = False
+        self.page_turned_at = None
+        self.pdf_turned_at = None
+        self.turn_retries = 0
+        self.turn_unstable_since = None
+        self.turning_in_flight = False
+        status = 'Turning to next page…' if direction == 'next' else 'Turning to previous page…'
+        self.update(status)
+        epoch = self.epoch
+
+        def send_to(target):
+            if not self.enabled or self.epoch != epoch:
+                return
+            if not WINDOW_ADDR_RE.fullmatch(str(target)):
+                self.turning_in_flight = False
+                self.update('Waiting for the reading window')
+                return
+            keys = self.pdf_keys()
+            if direction == 'next':
+                key = keys[0] if keys else 'Right'
+            else:
+                key = 'Prior' if keys else 'Left'
+            self.turning_in_flight = True
+
+            def on_done(code, out, err, focused=False):
+                if not self.enabled or self.epoch != epoch:
+                    self.turning_in_flight = False
+                    return
+                if code and not focused:
+                    Task(self, [*DESKTOP, 'send-key-focused', target, key],
+                         lambda c, o, e: on_done(c, o, e, focused=True), timeout=3)
+                    return
+                self.turning_in_flight = False
+                if code:
+                    print('Reader manual page turn failed: ' + err.strip(), file=sys.stderr, flush=True)
+                    self.update('Waiting for the reading window')
+                    return
+                now = time.monotonic()
+                self.page_turned_at = now
+                if self.pdf_keys():
+                    self.pdf_turned_at = now
+                QTimer.singleShot(250, lambda: self.scan() if self.epoch == epoch else None)
+
+            Task(self, [*DESKTOP, 'send-key', target, key], on_done, timeout=3)
+
+        if self.target:
+            send_to(self.target)
+        else:
+            def got_active(code, out, err):
+                if not self.enabled or self.epoch != epoch:
+                    return
+                if code:
+                    self.update('Waiting for the reading window')
+                    return
+                try:
+                    window = json.loads(out)
+                except (ValueError, TypeError):
+                    self.update('Waiting for the reading window')
+                    return
+                win_class = window.get('class', '') if isinstance(window, dict) else ''
+                if (not well_formed_window(window) or not window or
+                        window.get('pid') == os.getpid() or
+                        win_class in NOT_BOOKS or win_class.lower() in _NOT_BOOKS_LOWER or
+                        window.get('shown') is False):
+                    self.update('Waiting for the reading window')
+                    return
+                self.target = window['address']
+                self.target_title = window.get('title', '')
+                self.target_class = win_class
+                send_to(self.target)
+
+            Task(self, [*DESKTOP, 'active-window'], got_active, timeout=5)
 
     def show_settings(self):
         subprocess.Popen([*DESKTOP, 'open-settings'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1561,7 +1996,7 @@ class Reader(QObject):
                 value = endpoint_url(value)
             if key in {'online_model', 'online_voice'} and (not isinstance(value, str) or len(value) > 256):
                 raise ValueError('Enter a valid model or voice ID')
-            if key == 'voice' and (not isinstance(value, str) or value not in VOICES):
+            if key == 'voice' and (not isinstance(value, str) or value not in _all_voices()):
                 raise ValueError('Voice runtime or required model is not installed')
             if key == 'language' and not languages.valid(value):
                 raise ValueError('Unknown language')
@@ -1774,9 +2209,11 @@ class Reader(QObject):
                 return 'Installing offline translator…'
         return self.translation_status
 
-    def install_kokoro(self, language):
+    def install_kokoro(self, language, variant=None):
         if language not in KOKORO:
             raise ValueError('Kokoro has no voice for this language; use Piper')
+        if variant is not None and variant not in KOKORO_VARIANTS:
+            raise ValueError('Unsupported Kokoro model variant')
         if self.enabled:
             raise ValueError('Stop reading before installing a speech model')
         if self.installing_kokoro:
@@ -1792,8 +2229,11 @@ class Reader(QObject):
                 return
             self.provider_status = 'Kokoro installed for ' + languages.name(language)
             self.auto_configure()
-        self.install_task = Task(self, [sys.executable, Path(__file__).with_name('install_kokoro.py'),
-                                        '--language', language, '--progress', progress], done, timeout=1800)
+        args = [sys.executable, Path(__file__).with_name('install_kokoro.py'),
+                '--language', language, '--progress', progress]
+        if variant:
+            args += ['--variant', variant]
+        self.install_task = Task(self, args, done, timeout=1800)
 
     def cancel_kokoro_install(self):
         if self.install_task:
@@ -1833,6 +2273,9 @@ class Reader(QObject):
             elif command == 'off': self.set_enabled(False, notify=True)
             elif command == 'toggle': self.set_enabled(not self.enabled, notify=True)
             elif command == 'read': self.read_again(repin=True)
+            elif command == 'reread': self.read_again()
+            elif command == 'next-page': self.turn_page_manual('next')
+            elif command == 'prev-page': self.turn_page_manual('prev')
             elif command == 'test-voice': self.test_voice()
             elif command == 'probe-provider': self.probe_provider(request['settings'])
             elif command == 'test-provider': self.test_provider(request['settings'], request.get('token'))
@@ -1845,9 +2288,9 @@ class Reader(QObject):
             elif command == 'configure': self.configure_settings(request['settings'])
             elif command == 'configure-token': self.configure_token(request.get('token', ''), request.get('remember_token', False))
             elif command == 'online-models': self.refresh_online_models(request.get('endpoint'), request.get('token'))
-            elif command == 'install-kokoro': self.install_kokoro(request.get('language', speech_language(self.settings)))
-            elif command == 'check-kokoro-updates': self.check_kokoro_updates(request.get('language', self.settings['language']))
-            elif command == 'update-kokoro': self.check_kokoro_updates(request.get('language', self.settings['language']), update=True)
+            elif command == 'install-kokoro': self.install_kokoro(request.get('language', speech_language(self.settings)), variant=request.get('variant'))
+            elif command == 'check-kokoro-updates': self.check_kokoro_updates(request.get('language', speech_language(self.settings)))
+            elif command == 'update-kokoro': self.check_kokoro_updates(request.get('language', speech_language(self.settings)), update=True)
             elif command == 'cancel-kokoro-install': self.cancel_kokoro_install()
             elif command == 'test-translation': self.test_translation()
             elif command == 'translator-models': self.refresh_translator_models()
@@ -1860,6 +2303,8 @@ class Reader(QObject):
             response = dict(enabled=self.enabled, paused=self.paused, status=self.status,
                             custom_area=self.custom_area, testing_voice=self.testing_voice,
                             kokoro_checking=self.kokoro_checking, kokoro_updates=self.kokoro_updates,
+                            kokoro_packs=_kokoro_packs_payload(self.settings),
+                            piper_voices=_piper_voices_payload(speech_language(self.settings)),
                             engines={'piper': engine_ready(self.settings, 'piper'), 'qwen': engine_ready(self.settings, 'qwen')},
                             probed_settings=self.probed_settings, probed_voices=self.probed_voices,
                             piper_installations={lang: installed_settings(DATA, lang) for lang in PIPER if engine_ready(installed_settings(DATA, lang), 'piper')},
@@ -1885,7 +2330,7 @@ def main():
     RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     if len(sys.argv) > 1:
         # Small CLI for desktop launchers and lifecycle verification.
-        if not (RUNTIME / 'control.sock').exists() and sys.argv[1] in ('settings', 'on', 'toggle', 'read', 'select-area', 'clear-area'):
+        if not (RUNTIME / 'control.sock').exists() and sys.argv[1] in ('settings', 'on', 'toggle', 'read', 'reread', 'next-page', 'prev-page', 'select-area', 'clear-area'):
             subprocess.run(['systemctl', '--user', 'start', 'ocrvox.service'], check=True)
             for _ in range(50):
                 if (RUNTIME / 'control.sock').exists():
