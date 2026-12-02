@@ -3,3 +3,4 @@ __pycache__/
 settings/build/
 settings/.dart_tool/
 pubspec_overrides.yaml
+dist/
