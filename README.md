@@ -65,27 +65,29 @@ The settings window has an **Ask AI** card: ask which voice, model or translatio
 and apply the answer's suggestions (install a translator, Kokoro or Piper voice, set a language)
 with one click. Nothing is asked until you press **Ask**.
 
-- **Which helper.** Local servers first: llama.cpp (`127.0.0.1:8080`), Ollama (`:11434`) and
-  LM Studio (`:1234`), and loopback models of `pi` (`~/.pi/agent/models.json`, `settings.json`).
-  The settings window looks for them when it opens (`GET /v1/models`, `/api/tags`; the same list
+- **Local servers.** Only Narrator's own direct connections count as local: llama.cpp
+  (`127.0.0.1:8080`), Ollama (`:11434`) and LM Studio (`:1234`). The settings window looks for them when it opens (`GET /v1/models`, `/api/tags`; the same list
   fills **Translation → Detected local servers**, so this also runs with Ask AI off), but only on a
   port where **every listening socket belongs to you** (`/proc/net/tcp`, `tcp6`, wildcard listeners
   included); before a question is sent, the server end of exactly that connection must be yours too.
   Another user's program on that port is never contacted ("Nothing sent: …"). No proxy, no redirects.
-- **CLI helpers.** Signed-in `claude`, `codex`, `pi`, `hermes` and the helpers of the Maprisma
-  catalog (`maprisma_core_kit`) are found by their login files and API-key variables:
-  `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.pi/agent/auth.json`,
-  `~/.hermes/auth.json`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, … (only whether
-  they exist is checked; their contents are not read or sent). The helper is run without a shell,
+- **AI agents.** `claude`, `codex`, `pi` and `hermes` are offered when installed and signed in,
+  found by their login files and API-key variables: `~/.claude/.credentials.json`,
+  `~/.codex/auth.json`, `~/.pi/agent/auth.json`, `~/.hermes/auth.json`, `ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`, `GEMINI_API_KEY`, … (only whether they exist is checked; their contents are not
+  read or sent). The other helpers of the Maprisma catalog (`maprisma_core_kit`) are offered
+  whenever their command is installed. An agent is never local, whatever model it is set to (also
+  `pi` with a local model): it needs its sign-in and is treated as a cloud helper. The helper is run without a shell,
   with its tools switched off; `codex` runs in a `bwrap` jail (it is offered only when bubblewrap
   is installed). Most get the question on stdin; a catalog helper that takes no stdin gets it as an
   argument, which other local users can see in the process list while it runs.
 - **What is sent.** Your question and Narrator's state (languages, voices, installed engines). With a
-  local server it stays on your computer; with a cloud helper (`claude`, `codex`, cloud models of
-  `pi`, `hermes` or Ollama's `…:cloud`) it goes to that provider under your account (the card shows
+  local server it stays on your computer; with an agent (`claude`, `codex`, `pi`, `hermes`, catalog
+  helpers) or Ollama's `…:cloud` models it goes to that provider under your account (the card shows
   a notice for cloud helpers).
-- **Which one, and Off.** The helper follows the shared Maprisma choice
-  (`~/.config/maprisma-ai/settings.json`) unless you pick one. **Ask AI: Automatic / On / Off** in
+- **Which one, and Off.** You can pick a helper; otherwise it follows the shared Maprisma choice
+  (`~/.config/maprisma-ai/settings.json`), and without one Automatic takes a ready local server
+  first, then the first signed-in agent. **Ask AI: Automatic / On / Off** in
   the settings; stored as `"ai_enabled"` (absent = Automatic: on when a helper is ready, `false` =
   Off: the card is hidden, no helper is run and no question is sent) in `~/.config/maprisma-narrator/settings.json`.
 

@@ -1,7 +1,6 @@
 /// Pure-Dart Ask AI engine and local LLM server prober for Maprisma Narrator.
 ///
-/// Discovers signed-in CLI AI helpers (`claude`, `codex`, `pi` + `~/.pi/agent/models.json`,
-/// `hermes`, and `maprisma_core_kit`'s `helpersCatalog()`) with strictly tool-disabled
+/// Discovers signed-in CLI AI helpers (`claude`, `codex`, `pi`, `hermes`, never local) and `maprisma_core_kit`'s `helpersCatalog()`) with strictly tool-disabled
 /// argv (never a shell) and direct local loopback LLM servers (Ollama `:11434`,
 /// llama-server `:8080`, LM Studio `:1234`), builds a compact voice/model advisor prompt
 /// from Narrator's live state, and parses bounded plain-text answers with strictly
@@ -889,92 +888,11 @@ final RegExp _nonChatModelRe = RegExp(
   r'tts|whisper|embed|rerank|tokenizer|mmproj|clip|vae|diffusion|flux|sdxl|stable-?diffusion|speech|asr|vision-encoder',
   caseSensitive: false,
 );
-const Set<String> _loopbackHosts = {'127.0.0.1', 'localhost', '::1'};
-
-/// One local loopback model discovered in `~/.pi/agent/models.json`.
-typedef PiLocalModel = ({String provider, String model, String host, int port});
-
-/// Parsed result of `~/.pi/agent/models.json` and `~/.pi/agent/settings.json`.
-typedef PiModelsDiscovery = ({
-  List<PiLocalModel> local,
-  String? provider,
-  String? model,
-});
-
-(String, int)? _parseLoopbackUrl(Object? value) {
-  final uri = Uri.tryParse('${value ?? ''}');
-  if (uri == null || !_loopbackHosts.contains(uri.host)) return null;
-  return (uri.host, uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80));
-}
-
-/// Helper ID format for local `pi` models (`pi:<provider>/<model>`).
-String piLocalHelperId(PiLocalModel m) => 'pi:${m.provider}/${m.model}';
-
 /// Whether [id] is a valid chat model identifier (filters out TTS/embedding/whisper/etc.).
 bool isValidLocalChatModel(String id) =>
     id.isNotEmpty &&
     _localModelNameRe.hasMatch(id) &&
     !_nonChatModelRe.hasMatch(id);
-
-/// Parses `models.json` and optional `settings.json` JSON objects from `~/.pi/agent/`.
-PiModelsDiscovery parsePiModelsConfig(
-  Object? modelsJson, [
-  Object? settingsJson,
-]) {
-  final local = <PiLocalModel>[];
-  final providers = modelsJson is Map ? modelsJson['providers'] : null;
-  if (providers is Map) {
-    for (final entry in providers.entries) {
-      final provider = '${entry.key}';
-      final conf = entry.value;
-      if (conf is! Map || !_localModelNameRe.hasMatch(provider)) continue;
-      final where = _parseLoopbackUrl(conf['baseUrl']);
-      if (where == null) continue;
-      final seen = <String>{};
-      final models = conf['models'];
-      for (final m in models is List ? models : const []) {
-        final id = m is Map ? '${m['id'] ?? ''}' : '$m';
-        if (!isValidLocalChatModel(id) || !seen.add(id)) continue;
-        local.add((
-          provider: provider,
-          model: id,
-          host: where.$1,
-          port: where.$2,
-        ));
-      }
-    }
-  }
-  final settings = settingsJson is Map ? settingsJson : null;
-  final provider = settings?['defaultProvider'];
-  final model = settings?['defaultModel'];
-  return (
-    local: local.take(40).toList(),
-    provider: provider is String && _localModelNameRe.hasMatch(provider)
-        ? provider
-        : null,
-    model: model is String && _localModelNameRe.hasMatch(model) ? model : null,
-  );
-}
-
-/// Discovers loopback models configured in `~/.pi/agent/models.json`.
-PiModelsDiscovery discoverPiLocalModels(String home) {
-  if (home.isEmpty) return (local: const [], provider: null, model: null);
-  Object? readJson(String name) {
-    final bytes = readRegularBytes(
-      p.join(home, '.pi', 'agent', name),
-      maxBytes: 1024 * 1024,
-      follow: false,
-    );
-    if (bytes == null) return null;
-    try {
-      return jsonDecode(utf8.decode(bytes, allowMalformed: true));
-    } on FormatException {
-      return null;
-    }
-  }
-
-  return parsePiModelsConfig(readJson('models.json'), readJson('settings.json'));
-}
 
 final int Function(int, int)? _linuxKill = Platform.isLinux
     ? DynamicLibrary.open('libc.so.6')
@@ -1185,13 +1103,6 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       for (var i = 0; i < commands.length; i++) commands[i]: foundPaths[i],
     };
     final hasBwrap = whichCommand('bwrap', environment) != null;
-    final hasPi = found['pi'] != null;
-    final piInfo = hasPi ? discoverPiLocalModels(home) : null;
-    final piDefaultIsLocal =
-        piInfo != null &&
-        piInfo.local.any(
-          (m) => m.provider == piInfo.provider && m.model == piInfo.model,
-        );
 
     final out = <NarratorAiHelper>[];
     for (final s in specs) {
@@ -1210,19 +1121,15 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
                     ) !=
                     FileSystemEntityType.notFound,
           );
-      var name = s.name;
-      var isLocal = false;
-      if (s.id == 'pi' && piInfo?.model != null) {
-        name = 'pi · ${piInfo!.model}';
-        isLocal = piDefaultIsLocal;
-      }
+      // AI agents (pi, hermes, every CLI) are never local, whatever model they are set
+      // to: only Narrator's own direct, owner-checked loopback servers below are.
       out.add(
         NarratorAiHelper(
           id: s.id,
-          name: name,
+          name: s.name,
           installed: installed,
-          ready: installed && (signedIn || isLocal),
-          local: isLocal,
+          ready: installed && signedIn,
+          local: false,
           note: (bin != null && !jailSatisfied)
               ? 'Needs bubblewrap (bwrap) to run jailed.'
               : s.note,
@@ -1231,39 +1138,20 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       );
     }
 
-    final seenLocalPortModel = <String>{};
-    for (final m in piInfo?.local ?? const <PiLocalModel>[]) {
-      seenLocalPortModel.add('${m.port}|${m.model}');
-      if (m.provider == piInfo!.provider && m.model == piInfo.model) continue;
-      out.add(
-        NarratorAiHelper(
-          id: piLocalHelperId(m),
-          name: 'pi · ${m.model}',
-          installed: true,
-          ready: true,
-          local: true,
-          note: 'Local model (${m.provider}).',
-          verified: true,
-        ),
-      );
-    }
-
     if (probeLocal) {
       final localLists = await Future.wait([
-        _probeOllamaHelpers(seenLocalPortModel),
+        _probeOllamaHelpers(),
         _probeOpenAiHelpers(
           port: llamaPort,
           prefix: 'llama',
           labelPrefix: 'Local LLM',
           note: 'Direct local llama-server model (127.0.0.1:$llamaPort).',
-          seenPortModel: seenLocalPortModel,
         ),
         _probeOpenAiHelpers(
           port: lmStudioPort,
           prefix: 'lmstudio',
           labelPrefix: 'LM Studio',
           note: 'Direct local LM Studio model (127.0.0.1:$lmStudioPort).',
-          seenPortModel: seenLocalPortModel,
         ),
       ]);
       for (final list in localLists) {
@@ -1274,9 +1162,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     return out;
   }
 
-  Future<List<NarratorAiHelper>> _probeOllamaHelpers(
-    Set<String> seenPortModel,
-  ) async {
+  Future<List<NarratorAiHelper>> _probeOllamaHelpers() async {
     if (ollamaPort <= 0 || ollamaPort >= 65536) return const [];
     final data = await _probeLoopbackJson(ollamaPort, '/api/tags');
     final models = data is Map ? data['models'] : null;
@@ -1285,11 +1171,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     final seen = <String>{};
     for (final item in models.whereType<Map>()) {
       final id = '${item['name'] ?? item['model'] ?? ''}'.trim();
-      if (!isValidLocalChatModel(id) ||
-          !seen.add(id) ||
-          !seenPortModel.add('$ollamaPort|$id')) {
-        continue;
-      }
+      if (!isValidLocalChatModel(id) || !seen.add(id)) continue;
       final remoteHost = '${item['remote_host'] ?? ''}'.trim();
       final remoteModel = '${item['remote_model'] ?? ''}'.trim();
       final lowerId = id.toLowerCase();
@@ -1320,7 +1202,6 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     required String prefix,
     required String labelPrefix,
     required String note,
-    required Set<String> seenPortModel,
   }) async {
     if (port <= 0 || port >= 65536) return const [];
     final data = await _probeLoopbackJson(port, '/v1/models');
@@ -1330,11 +1211,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     final seen = <String>{};
     for (final item in items.whereType<Map>()) {
       final id = '${item['id'] ?? ''}'.trim();
-      if (!isValidLocalChatModel(id) ||
-          !seen.add(id) ||
-          !seenPortModel.add('$port|$id')) {
-        continue;
-      }
+      if (!isValidLocalChatModel(id) || !seen.add(id)) continue;
       out.add(
         NarratorAiHelper(
           id: '$prefix:$id',
@@ -1738,26 +1615,10 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     String prompt,
     _AskToken token,
   ) async {
-    final baseId = helperId.startsWith('pi:') ? 'pi' : helperId;
     final spec = _allCliHelpers(
       catalogOverride,
-    ).where((h) => h.id == baseId).firstOrNull;
+    ).where((h) => h.id == helperId).firstOrNull;
     if (spec == null) throw NarratorAiError('Unknown AI helper.');
-
-    final extraArgs = <String>[];
-    if (helperId.startsWith('pi:')) {
-      final local = discoverPiLocalModels(
-        home,
-      ).local.where((m) => piLocalHelperId(m) == helperId).firstOrNull;
-      if (local == null) throw NarratorAiError('Unknown local model.');
-      extraArgs.addAll([
-        '--offline',
-        '--provider',
-        local.provider,
-        '--model',
-        local.model,
-      ]);
-    }
 
     final binary = await findHelperCommand(spec.argv.first, home, environment);
     if (binary == null) throw NarratorAiError('AI helper is not installed.');
@@ -1783,7 +1644,6 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
           binary,
           for (final arg in spec.argv.skip(1))
             arg == '{answer}' ? answerFile : arg,
-          ...extraArgs,
         ];
         if (spec.jail != null) {
           argv = await _wrapBubblewrap(spec, argv, work);
@@ -2052,12 +1912,21 @@ class FakeNarratorAskRunner implements NarratorAskRunner {
   @override
   bool get busy => _busy;
 
-  @override
-  Future<List<NarratorAiHelper>> discoverHelpers() async => List.of(helpers);
+  /// How often helpers were discovered and local servers probed (tests).
+  int discoverCalls = 0;
+  int probeCalls = 0;
 
   @override
-  Future<List<DetectedLocalLlmServer>> probeLocalServers() async =>
-      List.of(localServers);
+  Future<List<NarratorAiHelper>> discoverHelpers() async {
+    discoverCalls++;
+    return List.of(helpers);
+  }
+
+  @override
+  Future<List<DetectedLocalLlmServer>> probeLocalServers() async {
+    probeCalls++;
+    return List.of(localServers);
+  }
 
   @override
   String readSharedHelperChoice() => sharedHelper;

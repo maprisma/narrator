@@ -161,7 +161,8 @@ class _SettingsPageState extends State<SettingsPage> {
       c.addListener(_changed);
     }
     _refresh();
-    _refreshAiHelpers();
+    // Ask AI off: no helper discovery (the local server list still feeds Translation).
+    if (aiSettings.value.enabled != false) _refreshAiHelpers();
     _probeLocalServers();
     _timer = Timer.periodic(
       const Duration(milliseconds: 1500),
@@ -510,6 +511,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 _ => null,
               };
               _saveAi(() => saveAiSettings(enabled: next));
+              if (next != false) unawaited(_refreshAiHelpers());
             },
           ),
         ],

@@ -18,6 +18,7 @@ final int Function()? _getuid = Platform.isLinux
 /// This process's uid, or `null` where it cannot be told.
 int? currentUid() => _getuid?.call();
 
+// /proc/net/tcp{,6} hex as Linux writes it on little-endian machines (x86, ARM).
 const _v6Mapped = '0000000000000000FFFF0000'; // ::ffff:x.x.x.x prefix in tcp6
 
 typedef _Row = ({
@@ -70,6 +71,10 @@ bool _isV4Loopback(String table, String address) => table == 'tcp'
     ? address.endsWith('7F')
     : address.startsWith(_v6Mapped) && address.endsWith('7F');
 
+/// Exactly 127.0.0.1 (the only address we dial), plain or IPv4-mapped.
+bool _is127001(String table, String address) =>
+    table == 'tcp' ? address == '0100007F' : address == '${_v6Mapped}0100007F';
+
 bool _reachableFromLoopback(String table, String address) => table == 'tcp'
     ? address == '00000000' || address.endsWith('7F')
     : address == '0' * 32 ||
@@ -116,8 +121,8 @@ bool loopbackConnectionOwned({
         r.state == '01' &&
         r.port == serverPort &&
         r.remotePort == localPort &&
-        _isV4Loopback(r.table, r.address) &&
-        _isV4Loopback(r.table, r.remote) &&
+        _is127001(r.table, r.address) &&
+        _is127001(r.table, r.remote) &&
         r.uid == mine,
   );
 }

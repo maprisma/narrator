@@ -7,7 +7,7 @@
 /// - `ai_helper`: `''` (or absent / `'auto'`) = follow Maprisma shared AI
 ///   settings (`~/.config/maprisma-ai/settings.json`) via `maprisma_core_kit`'s
 ///   `readSharedHelper()` or fall back to the first ready helper; otherwise an
-///   explicit helper id up to 260 characters (e.g. `'claude'`, `'pi:local/qwen3'`,
+///   explicit helper id up to 260 characters (e.g. `'claude'`, `'llama:qwen3'`,
 ///   `'ollama:llama3.2'`).
 /// - `ai_token_hint`: `true` by default; controls the closable cloud-token notice
 ///   in the Ask AI card (never shown for local LLMs or local `pi` models).
@@ -255,7 +255,8 @@ String normalizeAiHelperSetting(Object? raw) {
 ///    returns that exact ready helper or `null` if unavailable (never silently falls
 ///    back to a cloud agent when the user explicitly selected a local LLM).
 /// 2. Shared Maprisma default [sharedHelper] (from `~/.config/maprisma-ai/settings.json`).
-/// 3. First ready helper in discovery order.
+/// 3. The first ready local server (Narrator's own owner-checked loopback LLM), else
+///    the first ready helper: a local model wins Automatic over a signed-in cloud agent.
 /// Returns `null` when no helper is ready.
 NarratorAiHelper? resolveNarratorAiHelper({
   Object? appHelper,
@@ -280,5 +281,5 @@ NarratorAiHelper? resolveNarratorAiHelper({
     }
   }
 
-  return ready.first;
+  return ready.firstWhere((h) => h.local, orElse: () => ready.first);
 }

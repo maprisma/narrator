@@ -234,5 +234,5 @@ if __name__ == '__main__':
     os.umask(0o077)
     try:
         print(json.dumps(request(json.loads(sys.stdin.readline()))))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         print(json.dumps({'error': str(error)}))

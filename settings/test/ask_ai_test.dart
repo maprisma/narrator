@@ -93,8 +93,8 @@ void main() {
       const helpers = [
         NarratorAiHelper(id: 'claude', name: 'Claude Code', ready: true),
         NarratorAiHelper(
-          id: 'pi:local/qwen3',
-          name: 'pi · qwen3',
+          id: 'llama:qwen3',
+          name: 'Local LLM · qwen3',
           ready: true,
           local: true,
         ),
@@ -120,85 +120,37 @@ void main() {
       expect(
         resolveNarratorAiHelper(
           appHelper: '',
-          sharedHelper: 'pi:local/qwen3',
+          sharedHelper: 'claude',
           helpers: helpers,
         )?.id,
-        'pi:local/qwen3',
+        'claude',
       );
 
-      // Both auto -> first ready helper.
+      // Both auto -> a ready local server wins over a signed-in cloud agent.
       expect(
         resolveNarratorAiHelper(
           appHelper: 'auto',
           sharedHelper: '',
           helpers: helpers,
         )?.id,
+        'llama:qwen3',
+      );
+      // No local server -> the first ready agent.
+      expect(
+        resolveNarratorAiHelper(helpers: [helpers.first, helpers.last])?.id,
         'claude',
       );
     });
   });
 
-  group('ask_ai.dart · pi models.json parsing', () {
-    test('discovers loopback models, filters non-chat models, ignores remote providers', () {
-      final modelsJson = {
-        'providers': {
-          'ollama': {
-            'baseUrl': 'http://127.0.0.1:11434/v1',
-            'models': [
-              {'id': 'qwen3:8b'},
-              {'id': 'qwen3:8b'}, // duplicate
-              {'id': 'nomic-embed-text'}, // non-chat
-              {'id': 'whisper-large-v3'}, // non-chat
-              {'id': 'llama3.2'},
-            ],
-          },
-          'local-llama': {
-            'baseUrl': 'http://localhost:8080/v1',
-            'models': [
-              'gemma-3-12b-it',
-              'mmproj-model-f16', // non-chat
-              'kokoro-tts', // non-chat
-            ],
-          },
-          'ipv6-local': {
-            'baseUrl': 'http://[::1]:1234/v1',
-            'models': [
-              {'id': 'mistral-small'},
-            ],
-          },
-          'remote-cloud': {
-            'baseUrl': 'https://api.openai.com/v1',
-            'models': [
-              {'id': 'gpt-5'},
-            ],
-          },
-        },
-      };
-      final settingsJson = {
-        'defaultProvider': 'ollama',
-        'defaultModel': 'qwen3:8b',
-      };
-
-      final parsed = parsePiModelsConfig(modelsJson, settingsJson);
-      expect(parsed.provider, 'ollama');
-      expect(parsed.model, 'qwen3:8b');
-      expect(
-        parsed.local.map(piLocalHelperId).toList(),
-        [
-          'pi:ollama/qwen3:8b',
-          'pi:ollama/llama3.2',
-          'pi:local-llama/gemma-3-12b-it',
-          'pi:ipv6-local/mistral-small',
-        ],
-      );
-      expect(parsed.local[0].port, 11434);
-      expect(parsed.local[2].port, 8080);
-      expect(parsed.local[3].port, 1234);
-    });
-
-    test('reads ~/.pi/agent/models.json from disk safely', () {
+  group('ask_ai.dart · agents are never local', () {
+    test('pi set to a loopback model is a normal agent that needs its sign-in', () async {
       final home = Directory.systemTemp.createTempSync('narrator-pi-home-');
       addTearDown(() => home.deleteSync(recursive: true));
+      final bin = File('${home.path}/.local/bin/pi')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n');
+      Process.runSync('chmod', ['755', bin.path]);
       final piDir = Directory('${home.path}/.pi/agent')
         ..createSync(recursive: true);
       File('${piDir.path}/models.json').writeAsStringSync(
@@ -219,12 +171,33 @@ void main() {
           'defaultModel': 'qwen2.5-7b-instruct',
         }),
       );
+      SystemNarratorAskRunner runner() => SystemNarratorAskRunner(
+        home: home.path,
+        environment: {'PATH': '${home.path}/nothing'},
+        probeLocal: false,
+        catalogOverride: (version: 1, helpers: const []),
+      );
 
-      final found = discoverPiLocalModels(home.path);
-      expect(found.provider, 'llama');
-      expect(found.model, 'qwen2.5-7b-instruct');
-      expect(found.local.length, 1);
-      expect(piLocalHelperId(found.local.first), 'pi:llama/qwen2.5-7b-instruct');
+      var helpers = await runner().discoverHelpers();
+      expect(helpers.where((h) => h.id.startsWith('pi:')), isEmpty);
+      expect(helpers.where((h) => h.local), isEmpty);
+      var pi = helpers.singleWhere((h) => h.id == 'pi');
+      expect((pi.installed, pi.ready, pi.local), (true, false, false));
+
+      File('${piDir.path}/auth.json').writeAsStringSync('{}');
+      helpers = await runner().discoverHelpers();
+      pi = helpers.singleWhere((h) => h.id == 'pi');
+      expect((pi.ready, pi.local), (true, false));
+      // A local-model helper id of old is no helper any more.
+      await expectLater(
+        runner().ask(
+          helperId: 'pi:llama/qwen2.5-7b-instruct',
+          helperName: 'pi',
+          userPrompt: 'Which voice?',
+          languageCode: 'en',
+        ),
+        throwsA(isA<NarratorAiError>()),
+      );
     });
   });
 

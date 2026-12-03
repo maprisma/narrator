@@ -234,6 +234,26 @@ void main() {
     },
   );
 
+  testWidgets('Ask AI off: no helper discovery, local servers still listed for Translation', (
+    tester,
+  ) async {
+    saveAiSettings(enabled: false);
+    final runner = FakeNarratorAskRunner();
+    final bridge = FakeBridge({
+      'status': 'Ready',
+      'enabled': false,
+      'backend_ready': true,
+      'setup_busy': false,
+      'settings': {'language': 'en', 'speed': 1.0, 'provider': 'Local'},
+    });
+    await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+    await tester.pumpAndSettle();
+    expect(runner.discoverCalls, 0);
+    expect(runner.probeCalls, 1);
+    expect(find.byKey(const ValueKey('narrator-ask-ai-submit')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Ask AI card fills suggestions, sends prompt, runs 1-click actions, and hides cloud notice for local helpers',
     (tester) async {
@@ -252,8 +272,8 @@ void main() {
             verified: true,
           ),
           NarratorAiHelper(
-            id: 'pi:local/qwen3',
-            name: 'pi · qwen3',
+            id: 'llama:qwen3',
+            name: 'Local LLM · qwen3',
             installed: true,
             ready: true,
             local: true,
@@ -277,6 +297,8 @@ void main() {
         'settings': {'language': 'en', 'speed': 1.0, 'provider': 'Local'},
       });
 
+      // Automatic would take the local server first; this test starts with the cloud agent.
+      saveAiSettings(helper: 'claude');
       await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
       await tester.pumpAndSettle();
 
@@ -308,7 +330,7 @@ void main() {
       expect(bridge.sent.last, {'command': 'install-kokoro', 'language': 'de'});
 
       // Switching to a local helper hides the cloud-token notice.
-      saveAiSettings(helper: 'pi:local/qwen3');
+      saveAiSettings(helper: 'llama:qwen3');
       await tester.pump();
       expect(
         find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
