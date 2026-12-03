@@ -20,7 +20,7 @@ Omarchy plugin [Screen Narrator](https://github.com/uBruckhaus/omarchy-simple-re
 ./install.sh
 ```
 
-Installs for the current user (no root needed):
+Installs for the current user (`install.sh` itself needs no root; first-use setup may ask for it, see **First use**):
 
 - `~/.local/bin/maprisma-narrator-applet`
 - `~/.local/bin/maprisma-narrator-desktop`
@@ -42,13 +42,52 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
   window, or closes it when it is in front (the KDE/Hyprland tray's click). The window keeps the
   size you give it (`window.json` next to `settings.json`; not while maximised, fullscreen or tiled).
 - **First use.** The menu and the top card of **Maprisma Narrator** show what is missing and a
-  **Set up automatically** button: it installs missing system packages (`imagemagick`, `tesseract`,
-  `tesseract-data-<language>`, `mpv`, `libpulse`, `libnotify`, `grim`, `slurp`, `wtype`), a private
-  Python runtime in `~/.local/share/kindle-reader`, and a voice for your language.
+  **Set up automatically** button (`backend/setup_backend.py`). It:
+  - installs missing system packages (`imagemagick`, `tesseract`, `tesseract-data-<language>`, `mpv`,
+    `libpulse`, `libnotify`, `grim`, `slurp`, `wtype`) on Arch with
+    `pkexec pacman -S --needed --noconfirm …` (polkit asks for your password; elsewhere it lists the
+    packages for you to install),
+  - makes a private Python runtime in `~/.local/share/kindle-reader` (`venv/`, the reader in `app/`,
+    replaced files backed up in `backups/`) and a voice for your language,
+  - writes and runs the user service `~/.config/systemd/user/ocrvox.service` with the drop-in
+    `ocrvox.service.d/read-aloud-runtime.conf` (`systemctl --user daemon-reload`, `stop`/`start`;
+    an `ocrvox.service` it did not write is left alone and setup stops),
+  - writes the launchers `~/.local/bin/simple-reader` and
+    `~/.local/share/applications/simple-reader.desktop`, and for Kokoro `~/.local/bin/kindle-kokoro-tts`.
 - **Settings (`maprisma-narrator`)** apply at once: text language, speed, reading new pages,
   passage highlighting, PDF page only, Kindle toolbar crop, automatic page turning, reading area,
   voice and audio output, voices for other languages, Qwen3-TTS voice cloning, OpenAI-compatible
   speech servers, and translation (server and model, or the offline NLLB-200 translator, with a test).
+
+## Ask AI
+
+The settings window has an **Ask AI** card: ask which voice, model or translation setup suits you,
+and apply the answer's suggestions (install a translator, Kokoro or Piper voice, set a language)
+with one click. Nothing is asked until you press **Ask**.
+
+- **Which helper.** Local servers first: llama.cpp (`127.0.0.1:8080`), Ollama (`:11434`) and
+  LM Studio (`:1234`), and loopback models of `pi` (`~/.pi/agent/models.json`, `settings.json`).
+  The settings window looks for them when it opens (`GET /v1/models`, `/api/tags`; the same list
+  fills **Translation → Detected local servers**, so this also runs with Ask AI off), but only on a
+  port where **every listening socket belongs to you** (`/proc/net/tcp`, `tcp6`, wildcard listeners
+  included); before a question is sent, the server end of exactly that connection must be yours too.
+  Another user's program on that port is never contacted ("Nothing sent: …"). No proxy, no redirects.
+- **CLI helpers.** Signed-in `claude`, `codex`, `pi`, `hermes` and the helpers of the Maprisma
+  catalog (`maprisma_core_kit`) are found by their login files and API-key variables:
+  `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.pi/agent/auth.json`,
+  `~/.hermes/auth.json`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, … (only whether
+  they exist is checked; their contents are not read or sent). The helper is run without a shell,
+  with its tools switched off; `codex` runs in a `bwrap` jail (it is offered only when bubblewrap
+  is installed). Most get the question on stdin; a catalog helper that takes no stdin gets it as an
+  argument, which other local users can see in the process list while it runs.
+- **What is sent.** Your question and Narrator's state (languages, voices, installed engines). With a
+  local server it stays on your computer; with a cloud helper (`claude`, `codex`, cloud models of
+  `pi`, `hermes` or Ollama's `…:cloud`) it goes to that provider under your account (the card shows
+  a notice for cloud helpers).
+- **Which one, and Off.** The helper follows the shared Maprisma choice
+  (`~/.config/maprisma-ai/settings.json`) unless you pick one. **Ask AI: Automatic / On / Off** in
+  the settings; stored as `"ai_enabled"` (absent = Automatic: on when a helper is ready, `false` =
+  Off: the card is hidden, no helper is run and no question is sent) in `~/.config/maprisma-narrator/settings.json`.
 
 ## F12: a screenshot with a note
 
@@ -94,7 +133,9 @@ click opens the menu, where reading is started and stopped.**
 The icon changes for reading/paused state and exposes the reader status in its tooltip.
 
 The helper selects KWin on KDE, or when the COSMIC window globals are absent.
-It polls windows through short-lived KWin scripts, captures windows/areas through
+It keeps the window list through one KWin watcher script (`maprisma_narrator_watch`, which
+reports changes as they happen; every 10 s it is reloaded if KWin lost it, and the list refreshed
+once as a safety net), captures windows/areas through
 KWin ScreenShot2, sends page keys through KDE fake-input, and keeps the existing
 layer-shell passage highlight and `slurp` area selector. It preserves the Python
 reader and `com.maprisma.Narrator.Desktop` interface. COSMIC retains its existing
@@ -104,7 +145,7 @@ The installed hidden `com.maprisma.Narrator.Desktop.desktop` grants ScreenShot2
 and fake-input access to the helper's **real installed executable path**. Run the
 installed helper through the tray: a binary under `target/` does not match that
 permission entry. KDE does not require `grim` or `wtype` for helper operations;
-the unchanged backend setup may still list/install them. `slurp` is required.
+the backend setup may still list/install them. `slurp` is required.
 Minimized windows and windows on other desktops are excluded from capture/key
 operations; temporary focus for a page turn is restored when still appropriate.
 
@@ -119,10 +160,11 @@ Hyprland. It reads the windows from Hyprland's IPC socket (the `hyprctl clients 
 JSON the reader was first written for) and keeps the list current from the event
 socket; a page turn focuses the book through a dispatch. Area captures use `grim`,
 the area selector `slurp`, page keys `wtype`, and the passage highlight is the same
-layer surface. grim cannot capture one Hyprland window by itself, so *Read the
-window* captures the window's part of the screen: a floating window over the book
-would show in the picture. Windows on other workspaces and hidden group tabs count
-as not on screen.
+layer surface. On Hyprland 0.57+ *Read the window* captures just that window
+(`grim -T <stableId>`, through ext-image-copy-capture), so a window over the book is
+not in the picture; on older Hyprland it captures the window's part of the screen,
+where a floating window over the book would show. Windows on other workspaces and
+hidden group tabs count as not on screen.
 
 Rust verification (offline registry required):
 
@@ -166,9 +208,11 @@ cargo test --offline
 cd settings && flutter test --no-pub
 ```
 
-The shared `backend/reader/` runtime is unchanged. The port translates common
+`backend/reader/` is the Screen Narrator reader with this app's additions (the COSMIC/KDE/Hyprland
+desktop service client `cosmic_desktop.py`, and the fixes ported both ways, e.g. 1.4.1's check that
+a local speech or translation server belongs to you before anything is sent). The port translates common
 runtime statuses and readiness messages at its presentation boundaries; unknown
 runtime messages, external tool output, and operating-system diagnostics retain
 their original text. Device/model names, paths, filenames, book titles, and other
-data retain their supplied values. Reader-generated desktop notifications are
-still emitted by the unchanged shared runtime and may remain English.
+data retain their supplied values. Reader-generated desktop notifications and
+provider errors may remain English.

@@ -31,8 +31,9 @@ TIMEOUTS = {'SelectArea': 90}
 
 
 def call(method, signature='', *args):
+    # '--': negative coordinates (monitors left of 0) are never read as busctl options.
     argv = ['busctl', '--user', '--json=short', f'--timeout={TIMEOUTS.get(method, 5)}',
-            'call', NAME, PATH, INTERFACE, method]
+            '--', 'call', NAME, PATH, INTERFACE, method]
     if signature:
         argv += [signature, *map(str, args)]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUTS.get(method, 5) + 5)

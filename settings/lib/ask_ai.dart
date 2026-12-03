@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import 'ai_settings.dart';
 import 'bridge.dart' show Json;
+import 'loopback_owner.dart';
 
 /// Maximum duration for a single Ask AI request.
 const Duration narratorAskTimeout = Duration(seconds: 180);
@@ -1046,6 +1047,8 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     this.lmStudioPort = 1234,
     this.probeLocal = true,
     this.catalogOverride,
+    this.procNet = '/proc/net',
+    this.uid,
   }) : environment = Map.unmodifiable(environment ?? Platform.environment),
        home = home ?? (environment ?? Platform.environment)['HOME'] ?? '';
 
@@ -1059,6 +1062,18 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   final int lmStudioPort;
   final bool probeLocal;
   final HelpersCatalog? catalogOverride;
+
+  /// The kernel's socket tables and the uid they are checked against (tests use fakes):
+  /// a loopback port is only contacted when every listener there is this user's, and
+  /// the connected socket only used when its server end is this user's.
+  final String procNet;
+  final int? uid;
+
+  HttpClient _loopbackClient(Duration connectTimeout) => HttpClient()
+    ..connectionTimeout = connectTimeout
+    ..findProxy = ((_) => 'DIRECT')
+    ..connectionFactory = ((uri, _, _) =>
+        ownedLoopbackConnection(uri.port, procNet: procNet, uid: uid));
 
   Process? _activeProcess;
   bool _activeProcessIsSessionLeader = false;
@@ -1336,9 +1351,9 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   }
 
   Future<Object?> _probeLoopbackJson(int port, String path) async {
-    final client = HttpClient()
-      ..connectionTimeout = probeTimeout
-      ..findProxy = (_) => 'DIRECT';
+    // Another user's server on this port is never contacted, not even probed.
+    if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) return null;
+    final client = _loopbackClient(probeTimeout);
     try {
       final uri = Uri(scheme: 'http', host: '127.0.0.1', port: port, path: path);
       final req = await client.getUrl(uri).timeout(probeTimeout);
@@ -1477,9 +1492,11 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
             ],
           };
 
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 5)
-      ..findProxy = (_) => 'DIRECT';
+    // Neither the question nor Narrator's state goes to another user's server.
+    if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) {
+      throw NarratorAiError(LoopbackNotOwned(port).toString());
+    }
+    final client = _loopbackClient(const Duration(seconds: 5));
     _activeHttpClient = client;
     try {
       if (token.cancelled) throw NarratorAiError('Request cancelled.');
@@ -1542,6 +1559,8 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       throw NarratorAiError('No answer in time.');
     } on NarratorAiError {
       rethrow;
+    } on LoopbackNotOwned catch (e) {
+      throw NarratorAiError(e.toString());
     } on Object catch (e) {
       if (token.cancelled) throw NarratorAiError('Request cancelled.');
       throw NarratorAiError('Local LLM request failed: $e');

@@ -1775,7 +1775,7 @@ class Reader(QObject):
     def use_provider(self, values, token=None, remember=False):
         if self.enabled:
             raise ValueError('Stop reading before activating a provider')
-        if getattr(self, 'verified_provider', None) != values:
+        if not isinstance(values, dict) or getattr(self, 'verified_provider', None) != values:
             raise ValueError('Test this provider voice before activating it')
         if token is not None and (not isinstance(token, str) or any(c in token for c in '\n\r') or len(token) > 16384):
             raise ValueError('Invalid provider token')
@@ -2318,7 +2318,7 @@ class Reader(QObject):
                             translation_testing=self.translation_worker.pending is not None and not self.enabled,
                             nllb_ready=nllb_ready(), translator_key_ready=bool(self.translator_token), translator_endpoints=TRANSLATOR_ENDPOINTS, notices=recent_notices(), checks=(checks := self.readiness_checks()), can_start=all(c['ok'] for c in checks), voices=[dict(value=k, label=v[0], engine=v[1]) for k, v in available_voices(speech_language(self.settings), self.settings).items()], window=self.target_title,
                             queued=len(self.queue), processes=[t.proc.processId() for t in self.speech_tasks])
-        except (ValueError, KeyError, TypeError) as error:
+        except (ValueError, KeyError, TypeError, OSError) as error:
             response = {'error': str(error)}
         client.write((json.dumps(response) + '\n').encode())
         client.flush()

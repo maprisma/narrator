@@ -20,6 +20,11 @@ class SetupTests(unittest.TestCase):
             self.assertFalse(bridge.on_hyprland({'HYPRLAND_INSTANCE_SIGNATURE': 'gone', 'XDG_RUNTIME_DIR': run}))
             self.assertFalse(bridge.on_hyprland({}))
 
+    def test_bridge_requests_are_json_objects(self):
+        for payload in ([], 'status', None, 3):
+            with self.assertRaises(ValueError):
+                bridge.request(payload)
+
     def test_selected_language_only_requires_its_ocr_data(self):
         with patch.object(setup, 'DATA', Path('/nonexistent-maprisma-narrator-test')), patch('setup_backend.shutil.which', return_value='/usr/bin/tool'), patch('setup_backend.subprocess.run') as run:
             run.return_value.stdout = 'eng'

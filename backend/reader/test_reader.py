@@ -846,6 +846,16 @@ class KindleAndDesktopTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.request({'command': 'install-kokoro', 'language': 'en', 'variant': 'bad'})
 
+    def test_cosmic_desktop_busctl_options_end_before_the_call(self):
+        import cosmic_desktop
+        with patch.object(cosmic_desktop.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = '{"data": []}'
+            cosmic_desktop.call('Capture', 'iiiis', -1920, 32, 1920, 1048, '/tmp/x.png')
+        argv = run.call_args.args[0]
+        self.assertLess(argv.index('--'), argv.index('call'))
+        self.assertIn('-1920', argv[argv.index('call'):])
+
     def test_cosmic_desktop_send_key_focused(self):
         import cosmic_desktop
         with patch.object(cosmic_desktop, 'call', return_value=True) as call:

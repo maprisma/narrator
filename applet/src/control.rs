@@ -23,9 +23,14 @@ pub fn bridge_script() -> PathBuf {
 }
 
 pub fn runtime() -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/run/user/1000"))
+        .unwrap_or_else(|| {
+            // This user's runtime folder (the owner of our own /proc entry), never a fixed uid.
+            let uid = std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid());
+            PathBuf::from(format!("/run/user/{uid}"))
+        })
         .join("kindle-reader")
 }
 

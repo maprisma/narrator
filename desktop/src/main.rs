@@ -118,8 +118,68 @@ fn proc_text(pid: u32, file: &str) -> Option<String> {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-// The caller is the installed reader's helper (cosmic_desktop.py) of this user: it calls
-// through busctl, so the caller is busctl and its parent the helper.
+// The reader's interpreter: the venv's python, as the kernel shows it (/proc/<pid>/exe is
+// the resolved binary).
+fn reader_python_in(home: &Path) -> PathBuf {
+    home.join(".local/share/kindle-reader/venv/bin/python")
+}
+
+fn in_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
+// What the caller check needs to know of one process.
+struct Caller {
+    uid: u32,
+    ppid: u32,
+    exe: PathBuf,
+    // argv[1], resolved (only an absolute path counts).
+    script: Option<PathBuf>,
+}
+
+fn ppid_of(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("PPid:"))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn caller(pid: u32) -> Option<Caller> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let ppid = ppid_of(&proc_text(pid, "status")?)?;
+    let script = proc_text(pid, "cmdline")?
+        .split('\0')
+        .nth(1)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .and_then(|p| p.canonicalize().ok());
+    Some(Caller { uid, ppid, exe, script })
+}
+
+// The installed reader's helper of this user calls through busctl: the caller is the busctl
+// binary, its parent the reader venv's python running the installed cosmic_desktop.py, both
+// owned by us. Checked on the processes' real binaries, not on their (writable) argv[0].
+fn is_reader_call(
+    busctl: &Caller,
+    parent: &Caller,
+    uid: u32,
+    busctl_exe: &Path,
+    python: &Path,
+    helper: &Path,
+) -> bool {
+    busctl.uid == uid
+        && parent.uid == uid
+        && busctl.exe == busctl_exe
+        && parent.exe == python
+        && parent.script.as_deref() == Some(helper)
+}
+
 async fn from_reader(connection: &Connection, header: &Header<'_>) -> bool {
     let Some(sender) = header.sender() else {
         return false;
@@ -134,21 +194,16 @@ async fn from_reader(connection: &Connection, header: &Header<'_>) -> bool {
         return false;
     };
     let check = || -> Option<bool> {
-        let cmdline = proc_text(pid, "cmdline")?;
-        let status = proc_text(pid, "status")?;
-        let ppid: u32 = status
-            .lines()
-            .find_map(|l| l.strip_prefix("PPid:"))?
-            .trim()
-            .parse()
-            .ok()?;
-        let parent = proc_text(ppid, "cmdline")?;
-        let helper = helper();
-        let helper = helper.to_string_lossy();
-        Some(
-            cmdline.split('\0').next()?.ends_with("busctl")
-                && parent.split('\0').any(|a| a == helper),
-        )
+        let busctl = caller(pid)?;
+        let parent = caller(busctl.ppid)?;
+        Some(is_reader_call(
+            &busctl,
+            &parent,
+            unsafe { libc::geteuid() },
+            &in_path("busctl")?.canonicalize().ok()?,
+            &reader_python_in(&home()).canonicalize().ok()?,
+            &helper().canonicalize().ok()?,
+        ))
     };
     check().unwrap_or(false)
 }
@@ -206,26 +261,44 @@ fn parse_ppm(data: &[u8]) -> Option<(usize, usize, &[u8])> {
         return None;
     }
     let (width, height): (usize, usize) = (fields[1].parse().ok()?, fields[2].parse().ok()?);
-    let pixels = data.get(at + 1..at + 1 + width * height * 3)?;
+    let start = at.checked_add(1)?;
+    let end = width.checked_mul(height)?.checked_mul(3)?.checked_add(start)?;
+    let pixels = data.get(start..end)?;
     Some((width, height, pixels))
 }
 
+// Written to a new private temp file beside the target (never through a symlink, never
+// into an existing file) and renamed over it.
 fn write_png(path: &Path, width: usize, height: usize, rgb: &[u8]) -> std::io::Result<()> {
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let temp = path.with_file_name(format!(
+        ".{}.{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let file = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
-        .open(path)?;
-    let mut encoder = png::Encoder::new(BufWriter::new(file), width as u32, height as u32);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
-    writer
-        .write_image_data(rgb)
-        .map_err(std::io::Error::other)?;
-    writer.finish().map_err(std::io::Error::other)?;
-    Ok(())
+        .open(&temp)?;
+    let written = (|| {
+        let mut encoder = png::Encoder::new(BufWriter::new(file), width as u32, height as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
+        writer
+            .write_image_data(rgb)
+            .map_err(std::io::Error::other)?;
+        writer.finish().map_err(std::io::Error::other)?;
+        std::fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
 
 struct Desktop {
@@ -307,10 +380,12 @@ impl Desktop {
         };
         if self.hypr.is_some() && hypr_picture.is_none() {
             let (x, y, w, h) = area;
+            // In i64: no wrap with extreme geometry.
+            let (wx, wy) = (i64::from(window.at.0), i64::from(window.at.1));
             let inside = x >= window.at.0
                 && y >= window.at.1
-                && x + w <= window.at.0 + window.size.0
-                && y + h <= window.at.1 + window.size.1;
+                && i64::from(x) + i64::from(w) <= wx + i64::from(window.size.0)
+                && i64::from(y) + i64::from(h) <= wy + i64::from(window.size.1);
             if !inside {
                 return Err(format!("{x},{y} {w}x{h} is outside window {address}"));
             }
@@ -341,16 +416,16 @@ impl Desktop {
         let pad_x = ((width as f64 - window.size.0 as f64 * scale) / 2.0).max(0.0);
         let pad_y = ((height as f64 - window.size.1 as f64 * scale) / 2.0).max(0.0);
         let (x, y, w, h) = area;
-        let left = ((x - window.at.0) as f64 * scale + pad_x)
+        let left = ((i64::from(x) - i64::from(window.at.0)) as f64 * scale + pad_x)
             .round()
             .clamp(0.0, width as f64) as usize;
-        let top = ((y - window.at.1) as f64 * scale + pad_y)
+        let top = ((i64::from(y) - i64::from(window.at.1)) as f64 * scale + pad_y)
             .round()
             .clamp(0.0, height as f64) as usize;
-        let right = ((x + w - window.at.0) as f64 * scale + pad_x)
+        let right = ((i64::from(x) + i64::from(w) - i64::from(window.at.0)) as f64 * scale + pad_x)
             .round()
             .clamp(0.0, width as f64) as usize;
-        let bottom = ((y + h - window.at.1) as f64 * scale + pad_y)
+        let bottom = ((i64::from(y) + i64::from(h) - i64::from(window.at.1)) as f64 * scale + pad_y)
             .round()
             .clamp(0.0, height as f64) as usize;
         if right <= left || bottom <= top {
@@ -613,6 +688,9 @@ fn open_settings() {
         .spawn();
 }
 
+/// Debug builds only: the installed (release) binary, which KWin lets capture and send keys,
+/// offers no command-line way to do either.
+#[cfg(debug_assertions)]
 /// `maprisma-narrator-desktop --self-test DIR` (KDE): lists the windows through
 /// KWin and captures the active window and a screen area through ScreenShot2
 /// into DIR/window.png and DIR/area.png, to check the KDE backend and its
@@ -649,16 +727,20 @@ fn self_test(dir: &Path) -> i32 {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() == 3 && args[1] == "--self-test" {
-        std::process::exit(self_test(Path::new(&args[2])));
-    }
-    // `--self-test-key KEY`: one key to the focused window through KWin's
-    // fake input (checks its authorisation); only by hand, for tests.
-    if args.len() == 3 && args[1] == "--self-test-key" {
-        let ok = kde::send_key(&args[2]);
-        println!("{} key {} (fake input)", if ok { "ok  " } else { "FAIL" }, args[2]);
-        std::process::exit(if ok { 0 } else { 1 });
+    // Debug builds only (see self_test).
+    #[cfg(debug_assertions)]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.len() == 3 && args[1] == "--self-test" {
+            std::process::exit(self_test(Path::new(&args[2])));
+        }
+        // `--self-test-key KEY`: one key to the focused window through KWin's
+        // fake input (checks its authorisation); only by hand, for tests.
+        if args.len() == 3 && args[1] == "--self-test-key" {
+            let ok = kde::send_key(&args[2]);
+            println!("{} key {} (fake input)", if ok { "ok  " } else { "FAIL" }, args[2]);
+            std::process::exit(if ok { 0 } else { 1 });
+        }
     }
     // Ends with the applet that started it, also when the applet is killed (a panel restart):
     // otherwise an old service would keep running beside the new one.
@@ -765,6 +847,66 @@ mod tests {
         assert_eq!(data_home_from(Some("relative".into()), home), PathBuf::from("/h/.local/share"));
         // The reader runtime stays where setup puts it, even with a custom XDG_DATA_HOME.
         assert_eq!(helper_in(home), PathBuf::from("/h/.local/share/kindle-reader/app/cosmic_desktop.py"));
+    }
+
+    #[test]
+    fn reader_caller_check() {
+        let (busctl, python, helper) = (
+            Path::new("/usr/bin/busctl"),
+            Path::new("/usr/bin/python3.14"),
+            Path::new("/h/.local/share/kindle-reader/app/cosmic_desktop.py"),
+        );
+        let child = |uid, exe: &str| Caller { uid, ppid: 7, exe: exe.into(), script: None };
+        let parent = |uid, exe: &str, script: Option<&Path>| Caller {
+            uid,
+            ppid: 1,
+            exe: exe.into(),
+            script: script.map(Path::to_path_buf),
+        };
+        let ok = |c: &Caller, p: &Caller| is_reader_call(c, p, 1000, busctl, python, helper);
+        let reader = parent(1000, "/usr/bin/python3.14", Some(helper));
+        assert!(ok(&child(1000, "/usr/bin/busctl"), &reader));
+        // Another binary named busctl, or another user's busctl.
+        assert!(!ok(&child(1000, "/tmp/busctl"), &reader));
+        assert!(!ok(&child(1001, "/usr/bin/busctl"), &reader));
+        // A parent that only mentions the helper, runs another interpreter, or is not ours.
+        let fake = parent(1000, "/usr/bin/python3.14", Some(Path::new("/tmp/x.py")));
+        assert!(!ok(&child(1000, "/usr/bin/busctl"), &fake));
+        assert!(!ok(&child(1000, "/usr/bin/busctl"), &parent(1000, "/usr/bin/perl", Some(helper))));
+        assert!(!ok(&child(1000, "/usr/bin/busctl"), &parent(0, "/usr/bin/python3.14", Some(helper))));
+        assert!(!ok(&child(1000, "/usr/bin/busctl"), &parent(1000, "/usr/bin/python3.14", None)));
+        assert_eq!(ppid_of("Name:\tbusctl\nPPid:\t4242\nUid:\t1000\n"), Some(4242));
+        assert_eq!(ppid_of("Name:\tbusctl\n"), None);
+        // The live lookup reads this test process itself.
+        let me = caller(std::process::id()).unwrap();
+        assert_eq!(me.uid, unsafe { libc::geteuid() });
+        assert_eq!(me.exe, std::env::current_exe().unwrap().canonicalize().unwrap());
+        assert_eq!(me.ppid, std::os::unix::process::parent_id());
+    }
+
+    #[test]
+    fn png_is_written_through_a_new_file_never_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("narrator-png-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        let target = dir.join("area.png");
+        std::os::unix::fs::symlink(&victim, &target).unwrap();
+        write_png(&target, 1, 1, &[1, 2, 3]).unwrap();
+        // The symlink is replaced by the picture; what it pointed to is untouched.
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        assert!(!std::fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
+        assert!(std::fs::read(&target).unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ppm_sizes_never_overflow() {
+        assert_eq!(parse_ppm(b"P6 2 1 255\n123456").map(|(w, h, p)| (w, h, p.len())), Some((2, 1, 6)));
+        assert!(parse_ppm(b"P6 2 1 255\n12345").is_none());
+        let huge = format!("P6 {} {} 255\nxyz", usize::MAX, usize::MAX);
+        assert!(parse_ppm(huge.as_bytes()).is_none());
     }
 
     #[test]

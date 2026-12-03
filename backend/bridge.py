@@ -142,6 +142,8 @@ def readiness(language):
 
 
 def request(payload):
+    if not isinstance(payload, dict):
+        raise ValueError('A request is a JSON object')
     command = payload.get('command', 'status')
     if command not in COMMANDS:
         raise ValueError(tr('Unknown command'))
