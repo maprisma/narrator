@@ -10,7 +10,7 @@
 ///   explicit helper id up to 260 characters (e.g. `'claude'`, `'llama:qwen3'`,
 ///   `'ollama:llama3.2'`).
 /// - `ai_token_hint`: `true` by default; controls the closable cloud-token notice
-///   in the Ask AI card (never shown for local LLMs or local `pi` models).
+///   in the Ask AI card (never shown for local LLMs).
 library;
 
 import 'dart:convert';
