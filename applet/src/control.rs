@@ -87,6 +87,28 @@ pub async fn watch() -> Option<Value> {
         .flatten()
 }
 
+/// Status lines and errors (they can carry file names, endpoints and server replies) as plain
+/// text for places that render markup: the KDE tray tooltip and notification bodies.
+pub fn plain_text(text: &str) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | '&') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    spaced
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(300)
+        .collect()
+}
+
 pub fn flag(state: &Value, key: &str) -> bool {
     state.get(key).and_then(Value::as_bool) == Some(true)
 }

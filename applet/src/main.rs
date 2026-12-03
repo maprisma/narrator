@@ -87,8 +87,9 @@ fn notify(text: &str) {
             "--app-name=Maprisma Narrator",
             "-i",
             ICON,
+            "--",
             tr("Maprisma Narrator"),
-            &message(text),
+            &plain_text(&message(text)),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1046,6 +1047,16 @@ impl cosmic::Application for Narrator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_text_drops_markup_and_control_characters() {
+        assert_eq!(
+            plain_text("Reading <b>book</b> & notes\n<img src=x>"),
+            "Reading b book /b notes img src=x"
+        );
+        assert_eq!(plain_text("  Ready  "), "Ready");
+        assert_eq!(plain_text(&"x".repeat(400)).len(), 300);
+    }
 
     #[test]
     fn escape_closes_the_innermost_thing_first() {

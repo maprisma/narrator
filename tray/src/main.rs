@@ -185,7 +185,10 @@ impl Item {
             ICON.into(),
             vec![],
             tr("Maprisma Narrator").into(),
-            s["status"].as_str().map(message).unwrap_or_else(|| tr("Reader unavailable").into()).into(),
+            s["status"]
+                .as_str()
+                .map(|t| control::plain_text(&message(t)))
+                .unwrap_or_else(|| tr("Reader unavailable").into()),
         )
     }
     #[zbus(signal)]
@@ -390,6 +393,13 @@ async fn main() -> zbus::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tooltip_status_is_plain_text() {
+        assert_eq!(
+            control::plain_text(&message("Reading <b>x</b> &amp;")),
+            "Reading b x /b amp;"
+        );
+    }
     #[test]
     fn menu_actions() {
         let row = |v: Value| model(&v);
