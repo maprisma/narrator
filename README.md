@@ -216,5 +216,6 @@ a local speech or translation server belongs to you before anything is sent). Th
 runtime statuses and readiness messages at its presentation boundaries; unknown
 runtime messages, external tool output, and operating-system diagnostics retain
 their original text. Device/model names, paths, filenames, book titles, and other
-data retain their supplied values. Reader-generated desktop notifications and
-provider errors may remain English.
+data retain their supplied values. The reader's known errors (also speech and
+translation provider errors, and those inside "Voice test failed: …") are translated in the
+settings window; reader-generated desktop notifications and unknown errors may remain English.

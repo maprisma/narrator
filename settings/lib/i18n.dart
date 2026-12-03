@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'private_files.dart';
 import 'translations.g.dart';
 
 const languageNames = {
@@ -63,10 +64,7 @@ void setInterfaceLanguage(String value, {File? settingsFile}) {
     /* First save. */
   }
   settings['interface_language'] = value;
-  file.parent.createSync(recursive: true);
-  final temporary = File('${file.path}.tmp');
-  temporary.writeAsStringSync(jsonEncode(settings));
-  temporary.renameSync(file.path);
+  replaceFileAtomically(file, jsonEncode(settings));
   interfaceLanguage.value = value;
 }
 
@@ -77,8 +75,34 @@ String trf(String text, List<Object?> values) =>
       return i < values.length ? '${values[i]}' : m[0]!;
     });
 
-// Presentation adapter for shared reader messages; substituted values stay data.
+// Presentation adapter for shared reader messages; substituted values stay data. The reader's
+// own errors inside "… failed: <error>" are reader messages too and are translated as well.
 String message(String text) {
+  const nothingSent = 'Nothing sent: no server of yours listens on ';
+  const nothingSentHint =
+      '. Start your local provider under your own user, or check the endpoint.';
+  if (text.startsWith(nothingSent) && text.endsWith(nothingSentHint)) {
+    return trf(
+      'Nothing sent: no server of yours listens on {0}. Start your local provider under your own user, or check the endpoint.',
+      [text.substring(nothingSent.length, text.length - nothingSentHint.length)],
+    );
+  }
+  if (text.startsWith(nothingSent) && text.endsWith('.')) {
+    return trf('Nothing sent: no server of yours listens on {0}.', [
+      text.substring(nothingSent.length, text.length - 1),
+    ]);
+  }
+  final http = RegExp(
+    r'^Server returned HTTP (\d{3})\. Check endpoint, token and model\.$',
+  ).firstMatch(text);
+  if (http != null) {
+    return trf('Server returned HTTP {0}. Check endpoint, token and model.', [
+      http[1],
+    ]);
+  }
+  if (text.startsWith('Model update failed: ')) {
+    return trf('Model update failed: {0}', [message(text.substring(21).trim())]);
+  }
   if (text.startsWith('There is no ') &&
       text.endsWith(' voice yet.') &&
       text.length >= 23) {
@@ -108,13 +132,15 @@ String message(String text) {
     ]);
   }
   if (text.startsWith('Voice test failed: ')) {
-    return trf('Voice test failed: {0}', [text.substring(19)]);
+    return trf('Voice test failed: {0}', [message(text.substring(19).trim())]);
   }
   if (text.startsWith('Translation works: ')) {
     return trf('Translation works: {0}', [text.substring(19)]);
   }
   if (text.startsWith('Translation test failed: ')) {
-    return trf('Translation test failed: {0}', [text.substring(25)]);
+    return trf('Translation test failed: {0}', [
+      message(text.substring(25).trim()),
+    ]);
   }
   if (text.startsWith('Kokoro installed for ')) {
     return trf('Kokoro installed for {0}', [text.substring(21)]);

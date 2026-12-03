@@ -294,9 +294,40 @@ fn save_setting(key: &str, value: Option<Value>) -> std::io::Result<()> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temporary = file.with_extension("json.tmp");
-    std::fs::write(&temporary, serde_json::to_vec(&settings)?)?;
-    std::fs::rename(&temporary, &file)
+    replace_file(&file, &serde_json::to_vec(&settings)?)
+}
+
+/// Replaces a file atomically through a new private temp file beside it: a unique name
+/// (the settings window may write at the same time), created exclusively (O_EXCL, so never
+/// through a link or into an existing file), 0600, then renamed over the target.
+fn replace_file(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let name = file.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let temporary = file.with_file_name(format!(
+        ".{}.{}.{}.{nanos}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written = (|| {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        out.write_all(bytes)?;
+        drop(out);
+        std::fs::rename(&temporary, file)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 const LANGUAGES: &[(&str, &str)] = &[
@@ -1056,6 +1087,30 @@ mod tests {
         );
         assert_eq!(plain_text("  Ready  "), "Ready");
         assert_eq!(plain_text(&"x".repeat(400)).len(), 300);
+    }
+
+    #[test]
+    fn settings_are_replaced_through_a_private_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("narrator-applet-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        // A link where the old fixed temp name was is neither followed nor written.
+        let decoy = dir.join("decoy");
+        std::os::unix::fs::symlink(&decoy, dir.join("settings.json.tmp")).unwrap();
+        replace_file(&file, b"{\"a\":1}").unwrap();
+        replace_file(&file, b"{\"a\":2}").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"a\":2}");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!decoy.exists());
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "temp files left: {left:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

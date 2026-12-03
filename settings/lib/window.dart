@@ -22,6 +22,8 @@ import 'package:flutter/widgets.dart';
 import 'package:maprisma_core_kit/desktop.dart'
     show hyprNotUsers, hyprPosition, hyprlandSizeNotUsers, onAMonitor;
 
+import 'private_files.dart';
+
 export 'package:maprisma_core_kit/desktop.dart'
     show hyprNotUsers, hyprPosition, hyprlandSizeNotUsers, onAMonitor, tiledByMaprismaTiling;
 
@@ -166,17 +168,14 @@ class AppWindow {
   void save(Size size) {
     try {
       final target = file();
-      target.parent.createSync(recursive: true);
-      final temporary = File('${target.path}.tmp');
       // the place (Hyprland) stays in the file
       final place = readPlace();
-      temporary.writeAsStringSync(jsonEncode({
+      replaceFileAtomically(target, jsonEncode({
         'width': size.width.round(),
         'height': size.height.round(),
         if (place != null) 'x': place.$1,
         if (place != null) 'y': place.$2,
       }));
-      temporary.renameSync(target.path);
       _last = size;
     } on Object {
       // Read-only config: the next start uses the default size.
@@ -212,14 +211,12 @@ class AppWindow {
         old = null;
       }
       final size = parseSize(old);
-      final temporary = File('${target.path}.tmp');
-      temporary.writeAsStringSync(jsonEncode({
+      replaceFileAtomically(target, jsonEncode({
         if (size != null) 'width': size.width.round(),
         if (size != null) 'height': size.height.round(),
         'x': x,
         'y': y,
       }));
-      temporary.renameSync(target.path);
     } on Object {
       // Read-only config: the window opens where the compositor puts it.
     }

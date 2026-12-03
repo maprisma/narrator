@@ -145,7 +145,7 @@ def request(payload):
     if not isinstance(payload, dict):
         raise ValueError('A request is a JSON object')
     command = payload.get('command', 'status')
-    if command not in COMMANDS:
+    if not isinstance(command, str) or command not in COMMANDS:
         raise ValueError(tr('Unknown command'))
     if command == 'paste':
         return read_clipboard()
@@ -203,7 +203,7 @@ def request(payload):
     elif command == 'cancel-setup':
         if setup.get('busy') and setup.get('phase') == 'packages':
             raise ValueError(tr('Wait for the package transaction to finish before cancelling.'))
-        if setup.get('busy') and setup_pid(setup.get('pid')):
+        if setup.get('busy') and setup_pid(setup.get('pid'), setup.get('start')):
             os.kill(setup['pid'], signal.SIGTERM)
     elif command != 'status' and setup.get('busy'):
         raise ValueError(tr('Wait for setup to finish before reading or changing settings.'))

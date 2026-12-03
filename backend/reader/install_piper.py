@@ -6,7 +6,7 @@ import sys
 import tempfile
 import wave
 from pathlib import Path
-from install_kokoro import download_asset
+from install_kokoro import atomic_write, download_asset
 from languages import PIPER, PIPER_EXTRA, PIPER_REVISION, piper_voice_spec, sample
 
 BASE = 'https://huggingface.co/rhasspy/piper-voices/resolve/' + PIPER_REVISION + '/'
@@ -57,10 +57,7 @@ if __name__ == '__main__':
     def _report(message, _stage=None):
         print(message, flush=True)
         if args.progress:
-            path = Path(args.progress)
-            temp = path.with_suffix('.tmp')
-            temp.write_text(json.dumps({'message': message}))
-            temp.replace(path)
+            atomic_write(args.progress, json.dumps({'message': message}))
     def _run(cmd, stream=False):
         subprocess.run([str(part) for part in cmd], check=True)
     try:

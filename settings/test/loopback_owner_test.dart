@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma_narrator/ask_ai.dart';
@@ -94,6 +95,16 @@ void main() {
       loopbackPortOwned(8080, procNet: '/nonexistent', uid: 1000),
       isFalse,
     );
+  });
+
+  test('rows of a big-endian kernel read like little-endian ones', () {
+    // 127.0.0.1 and ::ffff:127.0.0.1 as a big-endian kernel writes them.
+    expect(procHexAsLittleEndian('7F000001', host: Endian.big), '0100007F');
+    expect(
+      procHexAsLittleEndian('00000000000000000000FFFF7F000001', host: Endian.big),
+      '0000000000000000FFFF00000100007F',
+    );
+    expect(procHexAsLittleEndian('0100007F', host: Endian.little), '0100007F');
   });
 
   test('the server end of the connected socket must be this user\'s', () {

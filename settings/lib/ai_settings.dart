@@ -26,6 +26,7 @@ import 'package:maprisma_core_kit/ai.dart'
 import 'package:maprisma_core_kit/files.dart' show xdgConfigHome;
 
 import 'i18n.dart';
+import 'private_files.dart';
 
 /// Default AI settings for Maprisma Narrator (`ai_enabled: null` = automatic).
 const aiSettingDefaults = <String, Object?>{
@@ -162,10 +163,7 @@ NarratorAiSettings saveAiSettings({
     settings['ai_token_hint'] = tokenHint;
   }
 
-  target.parent.createSync(recursive: true);
-  final temporary = File('${target.path}.tmp');
-  temporary.writeAsStringSync(jsonEncode(settings));
-  temporary.renameSync(target.path);
+  replaceFileAtomically(target, jsonEncode(settings));
 
   final updated = NarratorAiSettings.fromJson(settings);
   if (file == null) {

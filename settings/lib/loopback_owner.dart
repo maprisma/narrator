@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 final int Function()? _getuid = Platform.isLinux
     ? DynamicLibrary.open('libc.so.6')
@@ -18,7 +19,8 @@ final int Function()? _getuid = Platform.isLinux
 /// This process's uid, or `null` where it cannot be told.
 int? currentUid() => _getuid?.call();
 
-// /proc/net/tcp{,6} hex as Linux writes it on little-endian machines (x86, ARM).
+// /proc/net/tcp{,6} hex as Linux writes it on little-endian machines (x86, ARM); rows read on a
+// big-endian machine are turned into this form first ([procHexAsLittleEndian]).
 const _v6Mapped = '0000000000000000FFFF0000'; // ::ffff:x.x.x.x prefix in tcp6
 
 typedef _Row = ({
@@ -30,6 +32,19 @@ typedef _Row = ({
   String state,
   int uid,
 });
+
+/// The kernel writes each 32-bit word of an address in host byte order; this gives the
+/// little-endian spelling the constants here use, whatever [host] is.
+String procHexAsLittleEndian(String hex, {Endian? host}) {
+  if ((host ?? Endian.host) == Endian.little || hex.length % 8 != 0) return hex;
+  final out = StringBuffer();
+  for (var word = 0; word < hex.length; word += 8) {
+    for (var byte = word + 6; byte >= word; byte -= 2) {
+      out.write(hex.substring(byte, byte + 2));
+    }
+  }
+  return out.toString();
+}
 
 /// Every row of `/proc/net/tcp` and `tcp6`; `null` when neither table can be read.
 List<_Row>? _rows(String procNet) {
@@ -55,9 +70,9 @@ List<_Row>? _rows(String procNet) {
       if (port == null || remotePort == null) continue;
       rows.add((
         table: name,
-        address: local[0].toUpperCase(),
+        address: procHexAsLittleEndian(local[0].toUpperCase()),
         port: port,
-        remote: remote[0].toUpperCase(),
+        remote: procHexAsLittleEndian(remote[0].toUpperCase()),
         remotePort: remotePort,
         state: f[3].toUpperCase(),
         uid: uid,

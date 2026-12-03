@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from install_kokoro import download_asset
+from install_kokoro import atomic_write, download_asset
 from translator import MODEL_DIR, nllb_ready
 
 # OpenNMT's own CTranslate2 conversion of facebook/nllb-200-distilled-1.3B.
@@ -26,10 +26,7 @@ def install(progress=None):
     def report(message):
         print(message, flush=True)
         if progress:
-            path = Path(progress)
-            temp = path.with_suffix('.tmp')
-            temp.write_text(json.dumps({'message': message}))
-            temp.replace(path)
+            atomic_write(progress, json.dumps({'message': message}))
     if not all(importlib.util.find_spec(name) for name in ('ctranslate2', 'tokenizers')):
         report('Installing offline translation runtime…')
         subprocess.run([sys.executable, '-m', 'pip', 'install', '--only-binary=:all:', *PACKAGES],

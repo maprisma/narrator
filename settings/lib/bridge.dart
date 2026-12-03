@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 typedef Json = Map<String, dynamic>;
 
@@ -37,10 +38,22 @@ Json parseBridgeOutput(String out) {
 }
 
 class Bridge {
-  Bridge({String? script, this.python = 'python3'}) : script = script ?? resolveBridgeScript();
+  Bridge({
+    String? script,
+    this.python = 'python3',
+    this.timeout = const Duration(seconds: 60),
+    this.maxOutput = 4 * 1024 * 1024,
+  }) : script = script ?? resolveBridgeScript();
 
   final String script;
   final String python;
+
+  /// A bridge that has not finished by then is killed, so one stalled request never blocks
+  /// the queue behind it.
+  final Duration timeout;
+
+  /// Output beyond this many bytes ends the bridge (the reader's own replies are at most 1 MiB).
+  final int maxOutput;
   Future<void> _queue = Future.value();
 
   /// One request at a time, in order: the reader answers each with its full state.
@@ -52,17 +65,44 @@ class Bridge {
   }
 
   Future<Json> _run(Json payload) async {
+    Process? process;
+    StreamSubscription<List<int>>? output;
     try {
-      final process = await Process.start(python, [script]);
-      final stdoutText = process.stdout.transform(utf8.decoder).join();
-      final stderrDone = process.stderr.drain<void>();
-      process.stdin.write('${jsonEncode(payload)}\n');
-      await process.stdin.close();
-      final out = await stdoutText;
-      await stderrDone;
-      await process.exitCode;
-      return parseBridgeOutput(out);
+      final p = process = await Process.start(python, [script]);
+      final bytes = BytesBuilder(copy: false);
+      var tooLarge = false;
+      final outputDone = Completer<void>();
+      output = p.stdout.listen(
+        (chunk) {
+          if (tooLarge) return;
+          if (bytes.length + chunk.length > maxOutput) {
+            tooLarge = true;
+            p.kill(ProcessSignal.sigkill);
+            return;
+          }
+          bytes.add(chunk);
+        },
+        onDone: () {
+          if (!outputDone.isCompleted) outputDone.complete();
+        },
+        onError: (Object error) {
+          if (!outputDone.isCompleted) outputDone.completeError(error);
+        },
+        cancelOnError: true,
+      );
+      final stderrDone = p.stderr.drain<void>();
+      p.stdin.write('${jsonEncode(payload)}\n');
+      await p.stdin.close();
+      await Future.wait([outputDone.future, stderrDone, p.exitCode]).timeout(timeout);
+      if (tooLarge) return {'error': tr('Reader response too large')};
+      return parseBridgeOutput(utf8.decode(bytes.takeBytes(), allowMalformed: true));
+    } on TimeoutException {
+      process?.kill(ProcessSignal.sigkill);
+      await output?.cancel();
+      return {'error': tr('The reader did not answer in time. Try again.')};
     } catch (error) {
+      process?.kill(ProcessSignal.sigkill);
+      await output?.cancel();
       return {'error': error is ProcessException ? error.message : error.toString()};
     }
   }

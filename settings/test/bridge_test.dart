@@ -128,4 +128,32 @@ print(json.dumps({"echo": payload}))
     final missing = await Bridge(script: script.path, python: '/nonexistent/python3').request({'command': 'status'});
     expect(missing.containsKey('error'), isTrue);
   });
+
+  test('a stalled or flooding bridge is ended and the queue goes on', () async {
+    final dir = await Directory.systemTemp.createTemp('bridge_test');
+    addTearDown(() => dir.delete(recursive: true));
+    final script = File('${dir.path}/bridge.py');
+    await script.writeAsString('''
+import json, sys, time
+payload = json.loads(sys.stdin.readline())
+if payload["command"] == "stall":
+    time.sleep(30)
+if payload["command"] == "flood":
+    sys.stdout.write("x" * 100000)
+    sys.stdout.flush()
+    time.sleep(30)
+print(json.dumps({"echo": payload["command"]}))
+''');
+    final bridge = Bridge(script: script.path, timeout: const Duration(seconds: 2), maxOutput: 10000);
+    final watch = Stopwatch()..start();
+    final results = await Future.wait([
+      bridge.request({'command': 'stall'}),
+      bridge.request({'command': 'flood'}),
+      bridge.request({'command': 'status'}),
+    ]);
+    expect(results[0], {'error': 'The reader did not answer in time. Try again.'});
+    expect(results[1], {'error': 'Reader response too large'});
+    expect(results[2], {'echo': 'status'});
+    expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+  });
 }

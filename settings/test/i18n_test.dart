@@ -54,6 +54,31 @@ void main() {
         'Es gibt noch keine Stimme für English.',
       );
       expect(message('Model XYZ'), 'Model XYZ');
+      // The reader's errors, also inside "… failed: <error>".
+      expect(
+        message('Stop reading before testing a voice'),
+        'Vor dem Testen einer Stimme das Vorlesen stoppen',
+      );
+      expect(
+        message('Server returned HTTP 401. Check endpoint, token and model.'),
+        'Der Server meldet HTTP 401. Endpunkt, Token und Modell prüfen.',
+      );
+      expect(
+        message(
+          'Nothing sent: no server of yours listens on 127.0.0.1:8080. '
+          'Start your local provider under your own user, or check the endpoint.',
+        ),
+        'Nichts gesendet: Auf 127.0.0.1:8080 lauscht kein eigener Server. '
+        'Den lokalen Anbieter unter dem eigenen Benutzer starten oder den Endpunkt prüfen.',
+      );
+      expect(
+        message('Translation test failed: Translation server returned no text\n'),
+        'Übersetzungstest fehlgeschlagen: Der Übersetzungsserver hat keinen Text geliefert',
+      );
+      expect(
+        message('Model update failed: Downloaded model pair failed the speech test'),
+        'Modellaktualisierung fehlgeschlagen: Das heruntergeladene Modellpaar hat den Sprachtest nicht bestanden',
+      );
       expect(trf('Reading: {0}', ['{1}']), 'Vorlesen: {1}');
       setInterfaceLanguage('auto', settingsFile: file);
       expect(readLanguage(settingsFile: file), 'auto');
