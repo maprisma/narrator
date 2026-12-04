@@ -51,6 +51,12 @@ cp -r backend "$data/maprisma-narrator/backend.new"
 find "$data/maprisma-narrator/backend.new" -name __pycache__ -prune -exec rm -rf {} +
 rm -rf "$data/maprisma-narrator/backend"
 mv "$data/maprisma-narrator/backend.new" "$data/maprisma-narrator/backend"
+# Launchers and the service written by earlier releases get the runtime receipt check now, before
+# a shortcut can use them (stops a reader without a current receipt, starts nothing).
+if ! /usr/bin/python3 -I -B "$data/maprisma-narrator/backend/setup_backend.py" --migrate; then
+  echo "Could not put the reader's launchers and service under the runtime check (see above)." >&2
+  exit 1
+fi
 
 if command -v cmake >/dev/null && command -v ninja >/dev/null && [[ -x $flutter ]]; then
   (cd settings && "$flutter" build linux --release)

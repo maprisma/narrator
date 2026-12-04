@@ -29,6 +29,11 @@ Installs for the current user (`install.sh` itself needs no root; first-use setu
 - `~/.local/share/applications/io.github.ubruckhaus.CosmicMaprismaNarrator.desktop`
 - `~/.local/share/applications/com.maprisma.Narrator.desktop`
 
+Right after installing the backend it runs `/usr/bin/python3 -I -B
+~/.local/share/maprisma-narrator/backend/setup_backend.py --migrate`, so launchers and the service of
+an earlier release are under the runtime check before a shortcut can use them (see **Updating without
+setup**); if that fails, `install.sh` stops with an error.
+
 Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets**, or open **Maprisma Narrator** (`maprisma-narrator`) from the application launcher.
 
 ## Use
@@ -79,20 +84,27 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
     `~/.local/bin/kindle-kokoro-tts` of 1.4.2 and earlier (backed up; the reader speaks Kokoro through
     its own worker).
 - **Updating without setup.** Entry points written by earlier releases get the receipt check without
-  running setup: when the applet or the tray starts and before every request of the menu or the
-  settings, `/usr/bin/python3 -I -B <backend>/setup_backend.py --migrate` runs (standard library
-  only, under the setup lock, starts nothing). Only files carrying this app's marker change (read
-  without following links, the old ones backed up with mode 0600 in `backups/`): a managed
-  `~/.local/bin/simple-reader` (the command of the desktop entry, its actions and your shortcut
-  bindings) is rewritten with the check, the old unchecked `~/.local/bin/kindle-kokoro-tts` is
-  removed, and a managed `ocrvox.service` gets the current drop-in, whose `ExecCondition=` and
-  `ExecStart=` replace the unit's (`systemctl --user daemon-reload`). Whenever this app's drop-in
-  governs the service, a reader running without a current receipt is stopped. Files without the
-  marker (yours, or the Omarchy plugin's, which puts its own under its check) are left alone. Before
-  connecting to a reader that already runs, the bridge checks the receipt too and otherwise shows
-  **Reader did not become ready. Run setup to repair it.** Until the migration has worked the menu
-  and the settings start nothing; while setup or another migration holds the lock they show
-  **Setup or an update is in progress. Try again in a moment.** (setup's own progress still shows).
+  running setup: `install.sh` (right after installing the backend), the applet and the tray (when they
+  start) run `/usr/bin/python3 -I -B <backend>/setup_backend.py --migrate`, and every request of the
+  menu or the settings (they run `<backend>/bridge.py`; only a paste into a text field does not) runs
+  the same migration first. It uses the standard library only, works under the setup lock and starts
+  nothing. Only files carrying this app's marker change (read without following links, the old ones
+  backed up with mode 0600 in `backups/`): a managed `~/.local/bin/simple-reader` (the command of the
+  desktop entry, its actions and your shortcut bindings) is rewritten with the check, and a managed
+  `ocrvox.service` gets the current drop-in, whose `ExecCondition=` and `ExecStart=` replace the
+  unit's (`systemctl --user daemon-reload`). The old unchecked `~/.local/bin/kindle-kokoro-tts` is
+  removed too, also one written by the Omarchy plugin (the same markers setup removes; the reader
+  speaks Kokoro through its own worker). Whenever this app's drop-in governs the service, a reader
+  running without a current receipt is stopped. Other files (yours, or the Omarchy plugin's
+  `simple-reader` and drop-in, which the plugin puts under its own check) are left alone. Run from the
+  AppImage, the migration never points launchers or the drop-in of an `install.sh` installation at the
+  AppImage's copies, and while the runtime has no current receipt for the AppImage's requirements it
+  writes entry points that never start (`/usr/bin/false`) until setup has refreshed `app/` and the
+  runtime. Before connecting to a reader that already runs, the bridge checks the receipt too and
+  otherwise shows **Reader did not become ready. Run setup to repair it.** Until the migration has
+  worked the menu and the settings start nothing; while setup or another migration holds the lock
+  they show **Setup or an update is in progress. Try again in a moment.** (setup's own progress still
+  shows).
 - **Settings (`maprisma-narrator`)** apply at once: text language, speed, reading new pages,
   passage highlighting, PDF page only, Kindle toolbar crop, automatic page turning, reading area,
   voice and audio output, voices for other languages, Qwen3-TTS voice cloning, OpenAI-compatible

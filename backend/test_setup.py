@@ -558,7 +558,7 @@ class MigrationTests(unittest.TestCase):
             (unit.parent / 'ocrvox.service.d/read-aloud-runtime.conf').write_text(OLD_OVERRIDE)
         return data, source, launcher, kokoro, unit
 
-    def migrate(self, home, data, source, unit, codes=None):
+    def migrate(self, home, data, source, unit, codes=None, appdir=None):
         codes = list(codes or [])
         def systemctl(argv, **kwargs):
             return Mock(returncode=codes.pop(0) if codes else 0)
@@ -567,6 +567,8 @@ class MigrationTests(unittest.TestCase):
              patch('setup_backend.subprocess.run', side_effect=systemctl) as run, \
              patch.dict('os.environ') as env:
             env.pop('APPDIR', None)
+            if appdir:
+                env['APPDIR'] = str(appdir)
             return setup.migrate(), [c.args[0][2:] for c in run.call_args_list]
 
     def start(self, home, launcher):
@@ -705,6 +707,47 @@ class MigrationTests(unittest.TestCase):
             self.migrate(home, data, source, unit)
             launcher.write_text(launcher.read_text().replace('Reader did not become ready', 'Das Leseprogramm'))
             self.assertNotIn('simple-reader', self.migrate(home, data, source, unit)[0])
+
+    def test_an_appimage_with_new_requirements_leaves_entry_points_that_never_start(self):
+        import runtime_receipt
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            override = unit.with_name('ocrvox.service.d') / 'read-aloud-runtime.conf'
+            complete_with(source / 'reader', data / 'venv')
+            self.migrate(home, data, source, unit, appdir=source)              # set up from the earlier AppImage
+            self.assertIn('MAPRISMA_NARRATOR_REQUIREMENTS=' + str(data / 'app'), launcher.read_text())
+            self.assertEqual(self.start(home, launcher), 0)                    # DATA/app copies match the receipt
+            (home / 'ran.txt').unlink()
+            with patch.object(runtime_receipt, 'digest', return_value='0' * 64):   # the new AppImage's requirements
+                changed, calls = self.migrate(home, data, source, unit, appdir=source)
+            self.assertEqual(changed, ['simple-reader', 'read-aloud-runtime.conf'])
+            self.assertEqual(calls, [['daemon-reload'], ['stop', 'ocrvox.service']])
+            self.assertIn('ExecCondition=\nExecCondition=/usr/bin/false\n', override.read_text())
+            # The old DATA/app copies still match the old receipt, but nothing starts until setup.
+            self.assertEqual(self.start(home, launcher), 1)
+            self.assertFalse((home / 'ran.txt').exists())
+
+    def test_an_appimage_never_repoints_another_installations_entry_points(self):
+        import runtime_receipt
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            override = unit.with_name('ocrvox.service.d') / 'read-aloud-runtime.conf'
+            complete_with(source / 'reader', data / 'venv')
+            self.migrate(home, data, source, unit)                             # install.sh: checked against its backend
+            before = launcher.read_text(), override.read_text()
+            self.assertIn('MAPRISMA_NARRATOR_REQUIREMENTS=' + str(source / 'reader'), before[0])
+            self.assertEqual(self.migrate(home, data, source, unit, appdir=source), ([], []))
+            with patch.object(runtime_receipt, 'digest', return_value='0' * 64):   # unverified for the AppImage
+                self.assertEqual(self.migrate(home, data, source, unit, appdir=source), ([], [['stop', 'ocrvox.service']]))
+            self.assertEqual((launcher.read_text(), override.read_text()), before)
+
+    def test_install_sh_migrates_right_after_installing_the_backend(self):
+        script = (Path(setup.__file__).resolve().parent.parent / 'install.sh').read_text()
+        installed = script.index('mv "$data/maprisma-narrator/backend.new" "$data/maprisma-narrator/backend"')
+        migration = script.index('if ! /usr/bin/python3 -I -B "$data/maprisma-narrator/backend/setup_backend.py" --migrate; then')
+        self.assertLess(installed, migration)
+        self.assertLess(migration, script.index('"$flutter" build linux'))
+        self.assertIn('exit 1', script[migration:script.index('fi', migration)])
 
     def test_bridge_migrates_before_it_can_reach_or_start_the_reader(self):
         with patch.object(bridge, 'migrate', side_effect=RuntimeError('read-only')), \

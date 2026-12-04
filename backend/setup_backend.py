@@ -71,13 +71,17 @@ def app_sources(reader):
                   and not source.name.startswith('test_'))
 
 
+def from_appimage():
+    """This backend runs from an AppImage (its folder is gone once it closes)."""
+    appdir = os.environ.get('APPDIR')
+    return bool(appdir) and (ROOT == Path(appdir) or Path(appdir) in ROOT.parents)
+
+
 def requirements_dir():
     """The folder with the current requirements and runtime_receipt.py: the installed backend's
     reader/ folder; set up from an AppImage (its folder is gone once it closes) the copies in
     DATA/app. Spelled so it needs no quoting in a unit or shell line."""
-    appdir = os.environ.get('APPDIR')
-    ephemeral = bool(appdir) and (ROOT == Path(appdir) or Path(appdir) in ROOT.parents)
-    folder = str(DATA / 'app' if ephemeral else ROOT / 'reader')
+    folder = str(DATA / 'app' if from_appimage() else ROOT / 'reader')
     if not SAFE_PATH.fullmatch(folder):
         raise RuntimeError(tr('Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /'))
     return folder
@@ -320,6 +324,8 @@ def migrate():
     removed, and a managed ocrvox.service gets the current drop-in, whose ExecCondition= and
     ExecStart= replace the unit's, then systemd is reloaded. Whenever this app's drop-in governs
     the service, a reader running without a current receipt is stopped, changed files or not.
+    From an AppImage, entry points checked against another installation's backend are left
+    alone, and with an unverified runtime the entry points it writes never start (/usr/bin/false).
     Nothing is started. Returns the names of the files changed."""
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = os.open(DATA / 'setup.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -342,11 +348,23 @@ def _migrate_locked():
         folder = requirements_dir()
     except RuntimeError:
         folder = None  # entry points that never start the runtime (setup asks to move the app)
+    appimage = from_appimage()
+    if appimage and not runtime_verified():
+        # DATA/app and the runtime are still those of an earlier AppImage (their requirements
+        # match each other, not this one's): nothing starts until setup has refreshed both.
+        folder = None
+
+    def elsewhere(text):
+        """From an AppImage: an entry point already checked against another installation's
+        backend (install.sh) is that installation's; it is never pointed at DATA/app."""
+        found = re.search(r'^(?:export |Environment=)MAPRISMA_NARRATOR_REQUIREMENTS=(\S+)$', text, re.M)
+        return appimage and found is not None and found[1] != str(DATA / 'app')
+
     changed = []
     backup = DATA / 'backups' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-migrate')
     text = read_own(launcher, OWN_MARKERS)[1]
     wanted = launcher_text(folder)
-    if text is not None and _without_notice(text) != _without_notice(wanted):
+    if text is not None and not elsewhere(text) and _without_notice(text) != _without_notice(wanted):
         _keep(backup, launcher.name, text)
         _write(launcher, wanted, 0o755)
         changed.append(launcher.name)
@@ -362,7 +380,7 @@ def _migrate_locked():
     ours = old is not None if present else read_own(UNIT, OWN_MARKERS)[1] is not None
     if not ours:
         return changed
-    wanted = service_override(folder, old)
+    wanted = old if old is not None and elsewhere(old) else service_override(folder, old)
     if old != wanted:
         if old is not None:
             _keep(backup, override.name, old)
