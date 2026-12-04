@@ -1643,10 +1643,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     if (binary == null) throw NarratorAiError('AI helper is not installed.');
 
     final catalog = spec.catalog;
-    final promptInArgv = catalog != null && !catalog.stdin;
-    if (promptInArgv && utf8.encode(prompt).length > argvPromptMax) {
-      throw NarratorAiError('The question is too long for this helper.');
-    }
+    // A catalog helper reads the prompt from stdin only, never from argv (which /proc shows).
 
     final workDir = createPrivateTempDirectory(prefix: 'maprisma-narrator-ask-');
     final work = workDir.path;
@@ -1657,7 +1654,13 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     try {
       List<String> argv;
       if (catalog != null) {
-        argv = catalogAskArgv(catalog, binary, prompt);
+        try {
+          argv = catalogAskArgv(catalog, binary);
+        } on ArgumentError {
+          throw NarratorAiError(
+            'This helper cannot read the question from stdin.',
+          );
+        }
       } else {
         argv = [
           binary,
@@ -1740,9 +1743,11 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
 
       proc.stdin.done.ignore();
       try {
-        if (!promptInArgv) {
-          proc.stdin.add(utf8.encode(prompt));
-        }
+        proc.stdin.add(
+          catalog != null
+              ? catalogAskStdin(prompt, helper: catalog)
+              : utf8.encode(prompt),
+        );
       } on Object {
         // Exit code reports failure.
       }
@@ -1810,6 +1815,16 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
         if (tail.isEmpty) tail = text.trim();
         if (tail.length > 400) tail = tail.substring(tail.length - 400);
         throw NarratorAiError(tail.isEmpty ? 'Exit $code' : 'Exit $code: $tail');
+      }
+      if (catalog != null) {
+        // agy answers in stream-json: only its final result event's response is the answer.
+        try {
+          return catalogAskAnswer(catalog, text);
+        } on StateError catch (e) {
+          throw NarratorAiError(e.message);
+        } on FormatException {
+          throw NarratorAiError('No answer.');
+        }
       }
       return text;
     } on ProcessException catch (e) {
