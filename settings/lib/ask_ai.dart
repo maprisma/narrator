@@ -1,9 +1,9 @@
 /// Pure-Dart Ask AI engine and local LLM server prober for Maprisma Narrator.
 ///
 /// Discovers signed-in CLI AI helpers (`claude`, `codex`, `pi`, `hermes`, never local) and `maprisma_core_kit`'s `helpersCatalog()`) with strictly tool-disabled
-/// argv (never a shell) and direct loopback model servers (llama-server `:8080` and LM Studio
-/// `:1234`, the only local helpers; Ollama `:11434`, never local because it can forward a
-/// question to a cloud model), builds a compact voice/model advisor prompt
+/// argv (never a shell) and direct loopback model servers (llama-server `:8080`, LM Studio
+/// `:1234`, Ollama `:11434`; none is promised to keep a question on this PC: any of them may
+/// pass it on to other services), builds a compact voice/model advisor prompt
 /// from Narrator's live state, and parses bounded plain-text answers with strictly
 /// validated, URL-free 1-click actions.
 library;
@@ -1124,8 +1124,8 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
                     ) !=
                     FileSystemEntityType.notFound,
           );
-      // AI agents (pi, hermes, every CLI) are never local, whatever model they are set
-      // to: only Narrator's own direct, owner-checked loopback servers below are.
+      // AI agents (pi, hermes, every CLI) are Automatic's last tier, whatever model they
+      // are set to; no helper is promised to keep a question on this PC.
       out.add(
         NarratorAiHelper(
           id: s.id,
@@ -1147,14 +1147,14 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
         _probeOpenAiHelpers(
           port: llamaPort,
           prefix: 'llama',
-          labelPrefix: 'Local LLM',
-          note: 'Direct local llama-server model (127.0.0.1:$llamaPort).',
+          labelPrefix: 'llama-server',
+          note: 'llama-server model at 127.0.0.1:$llamaPort.',
         ),
         _probeOpenAiHelpers(
           port: lmStudioPort,
           prefix: 'lmstudio',
           labelPrefix: 'LM Studio',
-          note: 'Direct local LM Studio model (127.0.0.1:$lmStudioPort).',
+          note: 'LM Studio model at 127.0.0.1:$lmStudioPort.',
         ),
       ]);
       for (final list in localLists) {
@@ -1190,14 +1190,13 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
           name: 'Ollama · $id',
           installed: true,
           ready: true,
-          // Never local: Ollama can forward a question to a cloud model, and /api/chat
-          // names the model only, so no question is promised to stay on this PC. The
-          // cloud-name check above only words the note; it is no promise either.
+          // Automatic's second tier. No promise for any model server: the cloud-name check
+          // above only words the note.
           local: false,
+          address: '127.0.0.1:$ollamaPort',
           note: isRemote
-              ? 'Ollama cloud-backed model via 127.0.0.1:$ollamaPort.'
-              : 'Ollama model via 127.0.0.1:$ollamaPort; Ollama can forward a question '
-                    'to a cloud model, so Narrator does not promise that it stays on this PC.',
+              ? 'Ollama cloud-backed model at 127.0.0.1:$ollamaPort.'
+              : 'Ollama model at 127.0.0.1:$ollamaPort.',
           verified: true,
         ),
       );
@@ -1227,6 +1226,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
           installed: true,
           ready: true,
           local: true,
+          address: '127.0.0.1:$port',
           note: note,
           verified: true,
         ),

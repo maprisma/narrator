@@ -25,16 +25,24 @@ const servers = [
   ('Ollama', 'http://127.0.0.1:11434/v1'),
 ];
 
-/// Whether the translation server at [endpoint] is Ollama: a detected Ollama server, or
-/// Ollama's port 11434 on this PC. Ollama can forward a text to a cloud model.
-bool isOllamaEndpoint(String endpoint, Iterable<DetectedLocalLlmServer> detected) {
-  final url = endpoint.trim();
-  if (url.isEmpty) return false;
-  if (detected.any((s) => s.name == 'Ollama' && s.endpoint == url)) return true;
-  final uri = Uri.tryParse(url);
-  return uri != null &&
-      uri.port == 11434 &&
-      const {'127.0.0.1', 'localhost', '::1', '[::1]'}.contains(uri.host);
+/// `host:port` of a server [url] (the scheme's port when none is given); `''` when it is
+/// no http(s) URL. Shown wherever text goes to a server.
+String serverAddress(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty || !uri.isScheme('http') && !uri.isScheme('https')) {
+    return '';
+  }
+  final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
+  return '$host:${uri.port}';
+}
+
+/// What goes to the server at [url] and that it may go further ([what]: a text with `{0}`
+/// for the address). Always shown while that server is in use; no server is promised to
+/// keep text on this PC.
+String serverNote(String what, String url) {
+  final address = serverAddress(url);
+  return '${trf(what, [address.isEmpty ? url.trim() : address])} '
+      '${tr('The server there may pass it on to other services (for example a cloud model); Maprisma Narrator cannot check this.')}';
 }
 
 const _kokoroMultilingualCodes = ['en', 'es', 'fr', 'it', 'ja', 'pt', 'hi', 'zh'];
@@ -505,7 +513,7 @@ class _SettingsPageState extends State<SettingsPage> {
       PrefRow(
         title: tr('Ask AI'),
         subtitle: tr(
-          'Voice advisor using your installed CLI AI helpers or local LLMs',
+          'Voice advisor using your installed AI agents or model servers',
         ),
         suffixes: [
           ChoiceButton(
@@ -1268,7 +1276,7 @@ class _SettingsPageState extends State<SettingsPage> {
             title: tr('Translator'),
             subtitle: offlineSelected
                 ? tr('Works offline with zero server setup')
-                : tr('Uses a local or custom OpenAI-compatible LLM server'),
+                : tr('Uses an OpenAI-compatible LLM server'),
             enabled: ready,
             suffixes: [
               SegmentedButton<String>(
@@ -1281,7 +1289,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   ButtonSegment(
                     value: 'llm',
-                    label: Text(tr('Local or custom LLM')),
+                    label: Text(tr('LLM server')),
                   ),
                 ],
                 selected: {offlineSelected ? 'nllb' : 'llm'},
@@ -1437,21 +1445,18 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-        // Ollama can forward the text to a cloud model: never promised to stay here.
-        if (server &&
-            isOllamaEndpoint(
-              '${settings['translator_endpoint'] ?? ''}',
-              _detectedLocalServers,
-            ))
+        // Where the text to translate goes, always shown while a server translates.
+        if (server && '${settings['translator_endpoint'] ?? ''}'.trim().isNotEmpty)
           Padding(
-            key: const ValueKey('translator-ollama-note'),
+            key: const ValueKey('translator-destination-note'),
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpace.md,
               vertical: AppSpace.xs,
             ),
             child: Text(
-              tr(
-                'Ollama can forward the text to a cloud model, so Maprisma Narrator does not promise that it stays on this PC.',
+              serverNote(
+                'Text to translate goes to {0}.',
+                '${settings['translator_endpoint']}',
               ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -1753,7 +1758,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return PrefGroup(
       title: tr('Speech server'),
       description: tr(
-        'An OpenAI-compatible server with /v1/audio/speech and WAV output. A remote server receives the text being read and may charge for speech; a server on this computer keeps it here.',
+        'An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.',
       ),
       children: [
         PrefRow(
@@ -1774,6 +1779,24 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
+        // Where the text being read goes, always shown while the speech server is in use.
+        if (online)
+          Padding(
+            key: const ValueKey('speech-server-destination-note'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.xs,
+            ),
+            child: Text(
+              serverNote(
+                'Text being read goes to {0}.',
+                '${settings['online_endpoint'] ?? ''}',
+              ),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         EntryPrefRow(
           title: tr('Server address (https://…/v1, or http://localhost)'),
           controller: _endpoint,

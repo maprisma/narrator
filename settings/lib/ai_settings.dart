@@ -172,15 +172,14 @@ NarratorAiSettings saveAiSettings({
   return updated;
 }
 
-/// Whether [id] is a model that answers on this PC: only Narrator's direct loopback
-/// llama-server (`llama:`) and LM Studio (`lmstudio:`) models. Never an Ollama model
-/// ([isNarratorOllamaHelperId]): Ollama can forward a question to a cloud model, and its chat
-/// request names the model only, so nothing guarantees per question that it stays here.
-/// AI agents are never local either.
+/// Whether [id] is a model of Narrator's direct llama-server (`llama:`) or LM Studio
+/// (`lmstudio:`) connection: the first tier of Automatic's order. Only an order: no text
+/// promises that a question stays on this PC (any server may pass it on, e.g. through a
+/// proxy to a cloud model), for these, Ollama ([isNarratorOllamaHelperId]) or an AI agent.
 bool isNarratorLocalHelperId(String id) =>
     id.startsWith('llama:') || id.startsWith('lmstudio:');
 
-/// Whether [id] is a model of the loopback Ollama server: a model server, but not local.
+/// Whether [id] is a model of the loopback Ollama server (Automatic's second tier).
 bool isNarratorOllamaHelperId(String id) => id.startsWith('ollama:');
 
 /// Automatic's order, the same for every list, the shown helper and the helper a question
@@ -197,7 +196,7 @@ List<NarratorAiHelper> orderNarratorHelpers(
       if (narratorHelperTier(h.id) == tier) h,
 ];
 
-/// Descriptor of a discovered CLI AI agent or loopback model server model.
+/// Descriptor of a discovered AI agent or model server model.
 class NarratorAiHelper {
   const NarratorAiHelper({
     required this.id,
@@ -207,6 +206,7 @@ class NarratorAiHelper {
     this.local = false,
     this.note = '',
     this.verified = false,
+    this.address = '',
   });
 
   final String id;
@@ -214,11 +214,14 @@ class NarratorAiHelper {
   final bool installed;
   final bool ready;
 
-  /// The question stays on this PC: only llama-server and LM Studio models
-  /// ([isNarratorLocalHelperId]), never Ollama or an AI agent.
+  /// A llama-server or LM Studio model ([isNarratorLocalHelperId]): Automatic's first tier.
+  /// No text depends on it: nothing promises that a question stays on this PC.
   final bool local;
   final String note;
   final bool verified;
+
+  /// Where a question goes for a model server (`127.0.0.1:<port>`); `''` for an AI agent.
+  final String address;
 
   @override
   bool operator ==(Object other) =>
@@ -230,11 +233,12 @@ class NarratorAiHelper {
           other.ready == ready &&
           other.local == local &&
           other.note == note &&
-          other.verified == verified);
+          other.verified == verified &&
+          other.address == address);
 
   @override
   int get hashCode =>
-      Object.hash(id, name, installed, ready, local, note, verified);
+      Object.hash(id, name, installed, ready, local, note, verified, address);
 }
 
 /// Returns only helpers that are ready to answer right now, in Automatic's order

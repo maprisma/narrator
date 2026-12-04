@@ -284,13 +284,15 @@ void main() {
           procNet: procNet ?? '/proc/net',
         );
 
-    test('every Ollama model is listed as not local; AI agents come last', () async {
+    test('Ollama models: second tier with their address; AI agents come last', () async {
       final (server, _) = await ollama();
       addTearDown(server.close);
       final helpers = await runnerFor(server.port).discoverHelpers();
       final models = helpers.where((h) => h.id.startsWith('ollama:')).toList();
       expect(models.map((h) => h.id), ['ollama:qwen3:8b', 'ollama:gpt-oss:120b-cloud']);
       expect(models.every((h) => !h.local), isTrue);
+      // Every model server names where a question goes.
+      expect(models.map((h) => h.address).toSet(), {'127.0.0.1:${server.port}'});
       expect(helpers.where((h) => h.local), isEmpty);
       // Model servers before AI agents in the discovered list.
       final firstAgent = helpers.indexWhere((h) => narratorHelperTier(h.id) == 2);

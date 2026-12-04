@@ -157,9 +157,11 @@ class _AskAiCardState extends State<AskAiCard> {
     final readyHelpers = readyNarratorHelpers(widget.helpers);
     final active = _activeHelper;
     final canAsk = active != null && !_busy && _promptController.text.trim().isNotEmpty;
+    // Cost notice (closable) only for AI agents: model servers use no API tokens of an
+    // online service. The destination and forwarding note below is always shown.
     final showTokenNotice =
         active != null &&
-        !active.local &&
+        active.address.isEmpty &&
         widget.settings.tokenHint &&
         !_tokenHintDismissed;
     // A helper chosen here or in Maprisma Settings that is not ready is never replaced.
@@ -213,8 +215,21 @@ class _AskAiCardState extends State<AskAiCard> {
                 ),
               ],
 
-              // Subtle closable notice: tokens for an agent, possible cloud forwarding for
-              // Ollama (never shown for llama-server / LM Studio)
+              // Where the question goes, always visible (never closed with the cost notice):
+              // the helper and, for a model server, its address, and that it may pass the
+              // question on. No helper is promised to keep it on this PC.
+              if (active != null) ...[
+                const SizedBox(height: AppSpace.sm),
+                Text(
+                  narratorDestinationNote(active),
+                  key: const ValueKey('narrator-ask-ai-destination'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+
+              // Subtle closable cost notice for AI agents
               if (showTokenNotice) ...[
                 const SizedBox(height: AppSpace.sm),
                 Container(
@@ -238,14 +253,10 @@ class _AskAiCardState extends State<AskAiCard> {
                       const SizedBox(width: AppSpace.sm),
                       Expanded(
                         child: Text(
-                          isNarratorOllamaHelperId(active.id)
-                              ? tr(
-                                  'Ollama can forward a question to a cloud model, so Maprisma Narrator does not promise that it stays on this PC. Pick llama.cpp or LM Studio for questions that never leave this computer.',
-                                )
-                              : trf(
-                                  'Uses your {0} account/tokens when you press Ask. Pick llama.cpp or LM Studio for zero cloud usage.',
-                                  [active.name],
-                                ),
+                          trf(
+                            'Uses your {0} account/tokens when you press Ask. llama-server and LM Studio use no API tokens of an online service.',
+                            [active.name],
+                          ),
                           key: const ValueKey('narrator-ask-ai-token-hint-text'),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
@@ -539,8 +550,7 @@ class _HelperSelectorBar extends StatelessWidget {
   final ValueChanged<String> onSelectHelper;
   final VoidCallback onRefresh;
 
-  static String _helperLabel(NarratorAiHelper h) =>
-      h.local ? trf('{0} · Local', [h.name]) : h.name;
+  static String _helperLabel(NarratorAiHelper h) => h.name;
 
   @override
   Widget build(BuildContext context) {
@@ -559,9 +569,11 @@ class _HelperSelectorBar extends StatelessWidget {
         ? trf('Automatic ({0})', [_helperLabel(autoResolved)])
         : tr('Automatic');
 
+    // The bool marks a model server (an address): its own icon, no claim about where
+    // the question ends up.
     final choices = <(String, String, bool)>[
-      ('', autoLabel, autoResolved?.local ?? false),
-      for (final h in helpers) (h.id, _helperLabel(h), h.local),
+      ('', autoLabel, autoResolved?.address.isNotEmpty ?? false),
+      for (final h in helpers) (h.id, _helperLabel(h), h.address.isNotEmpty),
     ];
     if (normalizedSelected.isNotEmpty &&
         !choices.any((c) => c.$1 == normalizedSelected)) {
@@ -622,20 +634,18 @@ class _HelperSelectorBar extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                   items: [
-                    for (final (id, label, isLocal) in choices)
+                    for (final (id, label, isServer) in choices)
                       DropdownMenuItem<String>(
                         value: id,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              isLocal
-                                  ? Icons.computer_rounded
+                              isServer
+                                  ? Icons.dns_outlined
                                   : Icons.auto_awesome_outlined,
                               size: 15,
-                              color: isLocal
-                                  ? colors.ok
-                                  : scheme.onSurfaceVariant,
+                              color: scheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 6),
                             Flexible(
@@ -680,4 +690,16 @@ class _HelperSelectorBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where a question to [h] goes and that it may go further: shown before every Ask.
+String narratorDestinationNote(NarratorAiHelper h) {
+  final where = h.address.isEmpty
+      ? trf('Your question goes to {0}.', [h.name])
+      : trf('Your question goes to {0} at {1}.', [h.name, h.address]);
+  final further = trf(
+    '{0} may pass your question on to other services (for example a cloud model); Maprisma Narrator cannot check this.',
+    [h.name],
+  );
+  return '$where $further';
 }

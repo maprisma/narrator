@@ -3,10 +3,9 @@
 Reads any window, PDF or Kindle page aloud, and can **translate it first**. Maprisma Narrator
 recognizes the text of a window with local OCR (Tesseract) and speaks it with a
 local voice (Kokoro or Piper) in 51 languages. With **Translation → Speak in** it reads, say,
-an English page and you hear it in German: translation runs through your own llama.cpp,
-LM Studio or Ollama server (Ollama can forward the text to a cloud model, so Narrator does not
-promise that it stays on this PC; the settings say so when Ollama is the translation server), or
-offline with NLLB-200.
+an English page and you hear it in German: translation runs through an LLM server you choose
+(llama.cpp, LM Studio, Ollama or any OpenAI-compatible one; the settings name its address and that
+it may pass the text on to other services), or with the NLLB-200 translator built into Narrator.
 
 Part of the [Maprisma](https://github.com/maprisma) apps for the COSMIC desktop. It grew out of the
 Omarchy plugin [Screen Narrator](https://github.com/uBruckhaus/omarchy-simple-reader). Its parts:
@@ -111,6 +110,9 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
   passage highlighting, PDF page only, Kindle toolbar crop, automatic page turning, reading area,
   voice and audio output, voices for other languages, Qwen3-TTS voice cloning, OpenAI-compatible
   speech servers, and translation (server and model, or the offline NLLB-200 translator, with a test).
+  While a speech or translation server is in use, its group names its address ("Text being read goes
+  to …", "Text to translate goes to …") with the note that the server may pass the text on to other
+  services (for example a cloud model) and Narrator cannot check this.
 
 ## Ask AI
 
@@ -118,12 +120,16 @@ The settings window has an **Ask AI** card: ask which voice, model or translatio
 and apply the answer's suggestions (install a translator, Kokoro or Piper voice, set a language)
 with one click. Nothing is asked until you press **Ask**.
 
-- **Model servers.** Narrator talks itself to llama.cpp (`127.0.0.1:8080`), LM Studio (`:1234`)
-  and Ollama (`:11434`). **Only llama.cpp and LM Studio count as local** ("· Local" in the list,
-  no notice). **Ollama does not:** its daemon can forward a question to a cloud model and its chat
-  request names the model only, so Ollama models are listed without "Local" and the card says
-  "Ollama can forward a question to a cloud model, so Maprisma Narrator does not promise that it
-  stays on this PC" (the same for Translation with an Ollama server). A question is sent exactly
+- **No promise of locality.** Narrator promises for no helper that a question stays on this PC:
+  a model server on `127.0.0.1` may itself pass it on (Ollama to a cloud model, any server through a
+  proxy), and an agent uses whatever its own setup says. So before every **Ask** the card names
+  where the question goes, the helper and for a model server its address ("Your question goes to
+  llama-server · qwen3 at 127.0.0.1:8080."), followed by a note that is always shown: "<helper> may
+  pass your question on to other services (for example a cloud model); Maprisma Narrator cannot
+  check this." For AI agents a separate, closable notice says that the question uses your
+  account/tokens (llama-server and LM Studio use no API tokens of an online service).
+- **Model servers.** Narrator talks itself to llama-server (`127.0.0.1:8080`), LM Studio (`:1234`)
+  and Ollama (`:11434`), and lists each model with its server's address. A question is sent exactly
   once: any error (also HTTP 503 while a model loads) ends it, nothing is sent again, and no server
   or service (also not `ollama.service`) is started; a server that is down is "Ollama is not
   running." (or llama-server / LM Studio). The settings window looks for them when it opens (`GET /v1/models`, `/api/tags`; the same list
@@ -131,26 +137,24 @@ with one click. Nothing is asked until you press **Ask**.
   port where **every listening socket belongs to you** (`/proc/net/tcp`, `tcp6`, wildcard listeners
   included); before a question is sent, the server end of exactly that connection must be yours too.
   Another user's program on that port is never contacted ("Nothing sent: …"). No proxy, no redirects.
+  This check keeps other accounts out; it says nothing about where your own server sends a question.
 - **AI agents.** `claude`, `codex`, `pi` and `hermes` are offered when installed and signed in,
   found by their login files and API-key variables: `~/.claude/.credentials.json`,
   `~/.codex/auth.json`, `~/.pi/agent/auth.json`, `~/.hermes/auth.json`, `ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`, `GEMINI_API_KEY`, … (only whether they exist is checked; their contents are not
   read or sent). The other helpers of the Maprisma catalog (`maprisma_core_kit`) are offered
-  whenever their command is installed. An agent is never local, whatever model it is set to (also
-  `pi` with a local model): it needs its sign-in and is treated as a cloud helper. The helper is run without a shell,
+  whenever their command is installed. Whatever model an agent is set to (also `pi` with a model
+  on `127.0.0.1`), it needs its sign-in. The helper is run without a shell,
   with its tools switched off; `codex` runs in a `bwrap` jail (it is offered only when bubblewrap
   is installed). Most get the question on stdin; a catalog helper that takes no stdin gets it as an
-  argument, which other local users can see in the process list while it runs.
-- **What is sent.** Your question and Narrator's state (languages, voices, installed engines). With
-  llama.cpp or LM Studio it stays on your computer; with an agent (`claude`, `codex`, `pi`, `hermes`,
-  catalog helpers) it goes to that provider under your account; Ollama may forward it to a cloud
-  model (`…:cloud` models always do). The card shows a closable notice for everything but
-  llama.cpp and LM Studio.
+  argument, which other users of this computer can see in the process list while it runs.
+- **What is sent.** Your question and Narrator's state (languages, voices, installed engines), to
+  the helper the card names; nothing else, and no private data such as book text.
 - **Which one, and Off.** You can pick a helper; otherwise it follows the shared Maprisma choice
   (`~/.config/maprisma-ai/settings.json`). A chosen helper (here or there) that is not ready is
   never replaced by another one: the card says "… is not available. Start it or choose another
-  helper." and nothing is sent. Without a choice, Automatic takes llama.cpp / LM Studio first, then
-  Ollama, then the first signed-in agent; the helper list, the helper shown and the helper a
+  helper." and nothing is sent. Without a choice, Automatic takes llama-server / LM Studio first,
+  then Ollama, then the first signed-in agent (an order of preference, no promise); the helper list, the helper shown and the helper a
   question goes to use this one order. **Ask AI: Automatic / On / Off** in
   the settings; stored as `"ai_enabled"` (absent = Automatic: on when a helper is ready, `false` =
   Off: the card is hidden, no helper is run and no question is sent) in `~/.config/maprisma-narrator/settings.json`.

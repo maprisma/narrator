@@ -273,11 +273,12 @@ void main() {
           ),
           NarratorAiHelper(
             id: 'llama:qwen3',
-            name: 'Local LLM · qwen3',
+            name: 'llama-server · qwen3',
             installed: true,
             ready: true,
             local: true,
             verified: true,
+            address: '127.0.0.1:8080',
           ),
           NarratorAiHelper(
             id: 'ollama:qwen3:8b',
@@ -285,6 +286,7 @@ void main() {
             installed: true,
             ready: true,
             verified: true,
+            address: '127.0.0.1:11434',
           ),
         ],
       );
@@ -336,30 +338,51 @@ void main() {
       await tester.pump();
       expect(bridge.sent.last, {'command': 'install-kokoro', 'language': 'de'});
 
-      // Switching to a local helper hides the cloud-token notice.
+      String destination() => tester
+          .widget<Text>(find.byKey(const ValueKey('narrator-ask-ai-destination')))
+          .data!;
+      // An agent: named, with the forwarding note that is always shown.
+      expect(
+        destination(),
+        'Your question goes to Claude Code. Claude Code may pass your question on to other '
+        'services (for example a cloud model); Maprisma Narrator cannot check this.',
+      );
+
+      // A model server: no cost notice, but its address and the same forwarding note.
       saveAiSettings(helper: 'llama:qwen3');
       await tester.pump();
       expect(
         find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
         findsNothing,
       );
+      expect(
+        destination(),
+        startsWith('Your question goes to llama-server · qwen3 at 127.0.0.1:8080. '),
+      );
+      expect(destination(), contains('Maprisma Narrator cannot check this.'));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('narrator-ask-ai-group')),
+          matching: find.textContaining('Local'),
+        ),
+        findsNothing,
+      );
 
-      // Ollama is never "local": the notice says it may forward the question to a cloud model.
       saveAiSettings(helper: 'ollama:qwen3:8b');
       await tester.pump();
       expect(
-        find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
-        findsOneWidget,
+        destination(),
+        startsWith('Your question goes to Ollama · qwen3:8b at 127.0.0.1:11434. '),
       );
+
+      // Closing the cost notice for good never hides where the question goes.
+      saveAiSettings(helper: 'claude', tokenHint: false);
+      await tester.pump();
       expect(
-        tester
-            .widget<Text>(
-              find.byKey(const ValueKey('narrator-ask-ai-token-hint-text')),
-            )
-            .data,
-        startsWith('Ollama can forward a question to a cloud model'),
+        find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
+        findsNothing,
       );
-      expect(find.text('Ollama · qwen3:8b · Local'), findsNothing);
+      expect(destination(), startsWith('Your question goes to Claude Code.'));
 
       // A chosen helper that is not ready is reported, never replaced.
       saveAiSettings(helper: 'codex');
@@ -525,8 +548,8 @@ void main() {
       expect(find.text('Offline (NLLB-200)'), findsOneWidget);
       expect(find.text('Offline translator'), findsOneWidget);
 
-      // Switch to Local or custom LLM.
-      await tester.tap(find.text('Local or custom LLM'));
+      // Switch to an LLM server.
+      await tester.tap(find.text('LLM server'));
       await tester.pumpAndSettle();
       bridge.state['settings'] = {
         ...bridge.state['settings'] as Map<String, dynamic>,
@@ -554,9 +577,9 @@ void main() {
       );
       expect(bridge.sent.last, {'command': 'translator-models'});
 
-      // A saved Ollama endpoint is never promised to keep the text on this PC.
+      // With a server saved, the note names it and says it may pass the text on.
       expect(
-        find.byKey(const ValueKey('translator-ollama-note')),
+        find.byKey(const ValueKey('translator-destination-note')),
         findsNothing,
       );
       bridge.state['settings'] = {
@@ -566,8 +589,16 @@ void main() {
       await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('translator-ollama-note')),
-        findsOneWidget,
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('translator-destination-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        'Text to translate goes to 127.0.0.1:11434. The server there may pass it on to other '
+        'services (for example a cloud model); Maprisma Narrator cannot check this.',
       );
 
       // Enter custom HTTPS endpoint + Apply.
