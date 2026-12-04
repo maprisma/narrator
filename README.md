@@ -53,20 +53,31 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
     SHA256 of the requirements it was installed from (`backend/reader/requirements-*.txt`) and the
     identity (inode) of its folder. Nothing starts a runtime's Python before that receipt is checked
     with the system Python: read without following links, owned by you and writable by no one else,
-    matching the current requirements and this runtime folder. The `simple-reader` and
-    `kindle-kokoro-tts` launchers run `/usr/bin/python3 -I runtime_receipt.py check …` first and stop
-    (with a notification); `ocrvox.service` has the same check as `ExecCondition=`, so it is skipped
-    instead of started; the bridge starts the service only after the same check and otherwise shows
-    **Reader did not become ready. Run setup to repair it.**; the reader uses the Piper runtime only
-    with its own receipt. A runtime without a current receipt is never run or upgraded in place, not
-    even its `pip`: setup moves it aside, makes it again with the system Python's `venv` module and
-    deletes the old one (or puts it back if the install fails). Runtimes from 1.4.2 and earlier have
-    no receipt, so the first setup after updating makes them again once,
+    matching the current requirements of the installed backend
+    (`~/.local/share/maprisma-narrator/backend/reader`, not the copies in the reader's `app/`) and
+    this runtime folder. The `simple-reader` launcher runs `/usr/bin/python3 -I
+    <backend>/reader/runtime_receipt.py check …` first and otherwise stops with a notification;
+    `ocrvox.service` has the same check as `ExecCondition=`, so it is skipped instead of started; the
+    bridge starts the service only after the same check and otherwise shows **Reader did not become
+    ready. Run setup to repair it.** The launcher and the service pass that folder to the reader
+    (`MAPRISMA_NARRATOR_REQUIREMENTS`): a Piper program inside `~/.local/share/kindle-reader` runs
+    only from `venv/` or `piper-runtime/` with that runtime's current receipt (also when chosen as a
+    custom Piper); anything else there (for example `backups/`) never runs. An update with new
+    requirements therefore stops the affected runtime until setup has run. Set up from the AppImage,
+    whose folder is gone once it closes, the checks use the copies in `app/` instead, so after a new
+    AppImage the settings ask for setup before anything changes. The backend's path may contain only
+    letters, digits and `. _ + - /` (setup refuses others). A runtime without a current receipt is
+    never run or upgraded in place, not even its `pip`: setup moves it aside, makes it again with the
+    system Python's `venv` module and deletes the old one (or puts it back if the install fails or is
+    cancelled). Runtimes from 1.4.2 and earlier have no receipt, so the first setup after updating
+    makes them again once,
   - writes and runs the user service `~/.config/systemd/user/ocrvox.service` with the drop-in
     `ocrvox.service.d/read-aloud-runtime.conf` (`systemctl --user daemon-reload`, `stop`/`start`;
     an `ocrvox.service` it did not write is left alone and setup stops),
   - writes the launchers `~/.local/bin/simple-reader` and
-    `~/.local/share/applications/simple-reader.desktop`, and for Kokoro `~/.local/bin/kindle-kokoro-tts`.
+    `~/.local/share/applications/simple-reader.desktop`, and removes the old
+    `~/.local/bin/kindle-kokoro-tts` of 1.4.2 and earlier (backed up; the reader speaks Kokoro through
+    its own worker).
 - **Settings (`maprisma-narrator`)** apply at once: text language, speed, reading new pages,
   passage highlighting, PDF page only, Kindle toolbar crop, automatic page turning, reading area,
   voice and audio output, voices for other languages, Qwen3-TTS voice cloning, OpenAI-compatible

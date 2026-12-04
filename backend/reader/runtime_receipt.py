@@ -8,9 +8,14 @@ requirements and this very runtime folder. A runtime without one (for example fr
 or earlier, or one replaced by hand) never runs: setup moves it aside and makes it again
 from the system Python with rebuild().
 
-Nothing outside a running reader starts a runtime's Python without this check: the
-launchers and the ocrvox.service condition run `/usr/bin/python3 -I runtime_receipt.py
-check <prefix> <name>` first, the bridge calls verified() before it starts the service.
+The current requirements are those of the installed backend
+(`~/.local/share/maprisma-narrator/backend/reader`), not the copies setup leaves in the
+reader's app folder: the launcher and the ocrvox.service condition run `/usr/bin/python3 -I
+<backend>/reader/runtime_receipt.py check <prefix> <name>` before a runtime's Python, the
+bridge calls verified() before it starts the service, and the installed reader gets that
+folder as MAPRISMA_NARRATOR_REQUIREMENTS, so an update with new requirements makes every
+check fail until setup. (Set up from an AppImage, whose folder is gone after it closes,
+the copies in the app folder are used.)
 Stdlib only: setup runs it with the system Python, the reader with the runtime's.
 """
 import hashlib
@@ -29,8 +34,12 @@ NEEDS_SETUP = 'Reader did not become ready. Run setup to repair it.'
 PIP = {'base': (), 'piper': ('--only-binary=:all:',)}
 
 
+# The backend's reader/ folder (see the module docstring); this folder when run from there.
+REQUIREMENTS = Path(os.environ.get('MAPRISMA_NARRATOR_REQUIREMENTS') or HERE)
+
+
 def requirements(name):
-    return HERE / f'requirements-{name}.txt'
+    return REQUIREMENTS / f'requirements-{name}.txt'
 
 
 def digest(name):
@@ -116,13 +125,16 @@ def rebuild(prefix, name, run, base_python, backups):
         run([str(base_python), '-m', 'venv', str(prefix)])
         run([str(prefix / 'bin/python'), '-m', 'pip', 'install', *PIP[name], '-r', str(requirements(name))])
         complete(prefix, name)
-    except Exception:
+    except BaseException:  # a cancelled setup (SystemExit) puts the old runtime back too
         shutil.rmtree(prefix, ignore_errors=True)
         if old is not None:
             os.rename(old, prefix)
         raise
     if old is not None:
-        shutil.rmtree(old, ignore_errors=True)
+        if old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            old.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

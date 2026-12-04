@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from setup_backend import DATA, ROOT, missing_packages, runtime_ready, runtime_verified, setup_state, setup_pid
+from setup_backend import DATA, ROOT, app_sources, missing_packages, runtime_ready, runtime_verified, setup_state, setup_pid
 import languages
 
 COMMANDS = {'status', 'on', 'off', 'toggle', 'read', 'reread', 'next-page', 'prev-page',
@@ -109,9 +109,8 @@ def socket_request(payload):
 
 
 def _matches_installed(source_dir, app):
-    for source in source_dir.glob('*.py'):
-        if source.name.startswith('test_'):
-            continue
+    # Every file setup installs, requirements included: changed requirements ask for setup too.
+    for source in app_sources(source_dir):
         try:
             if source.read_bytes() != (app / source.name).read_bytes():
                 return False

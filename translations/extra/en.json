@@ -64,5 +64,6 @@
   "Works offline with zero server setup": "Works offline with zero server setup",
   "en, es, fr, it, ja, pt, hi, zh · 54 voices": "en, es, fr, it, ja, pt, hi, zh · 54 voices",
   "{0} ({1})": "{0} ({1})",
-  "{0} · Local": "{0} · Local"
+  "{0} · Local": "{0} · Local",
+  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /"
 }

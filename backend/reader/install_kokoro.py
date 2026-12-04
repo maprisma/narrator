@@ -4,14 +4,12 @@ import hashlib
 import importlib.util
 import json
 import os
-import shlex
 import subprocess
 import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 from languages import JAPANESE_MODULES, JAPANESE_PACKAGES, KOKORO, KOKORO_VARIANTS, kokoro_family
-import runtime_receipt
 
 
 def atomic_write(path, text):
@@ -81,26 +79,6 @@ def download_asset(name, base, digest, folder, report):
         Path(temporary).unlink(missing_ok=True)
 
 
-def write_launcher():
-    launcher = Path.home() / '.local/bin/kindle-kokoro-tts'
-    if launcher.exists():
-        try:
-            previous = launcher.read_text()
-        except (OSError, UnicodeError):
-            return
-        markers = ('Kindle Reader Kokoro-82M TTS Wrapper', 'Managed by Read Aloud', 'Managed by ubruckhaus.simple-reader')
-        if not any(marker in previous for marker in markers):
-            return
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).with_name('kokoro_tts.py').resolve()
-    # Runs the runtime's Python only with a current receipt (checked by the system Python).
-    launcher.write_text('#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader\n' +
-                        runtime_receipt.SYSTEM_PYTHON + ' -I ' + shlex.quote(str(source.with_name('runtime_receipt.py'))) +
-                        ' check ' + shlex.quote(sys.prefix) + ' base || exit 1\n' +
-                        'exec ' + shlex.quote(sys.executable) + ' ' + shlex.quote(str(source)) + ' "$@"\n')
-    launcher.chmod(0o755)
-
-
 def install(language, progress=None, check_only=False, variant=None):
     if language not in KOKORO:
         raise ValueError('Kokoro has no voice for this language; use Piper')
@@ -158,7 +136,6 @@ def install(language, progress=None, check_only=False, variant=None):
             state['en'] = dict(folder='', variant=requested_variant, revision='model-files-v1.1',
                                digests={name: digest for name, _, digest in target_assets})
             kokoro_updates.atomic_json(kokoro_updates.ACTIVE, state)
-    write_launcher()
     report('Kokoro installed. Select a voice to start reading.')
     return True
 

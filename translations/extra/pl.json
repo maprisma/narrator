@@ -345,5 +345,6 @@
   "Downloaded model pair failed the speech test": "Pobrana para modeli nie przeszła testu mowy",
   "Downloaded model pair is missing its default voice": "W pobranej parze modeli brakuje domyślnego głosu",
   "Piper generated an empty voice sample": "Piper wygenerował pustą próbkę głosu",
-  "The reader did not answer in time. Try again.": "Czytnik nie odpowiedział na czas. Spróbuj ponownie."
+  "The reader did not answer in time. Try again.": "Czytnik nie odpowiedział na czas. Spróbuj ponownie.",
+  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Przenieś Maprisma Narrator do folderu, którego ścieżka zawiera tylko litery, cyfry oraz . _ + - /"
 }

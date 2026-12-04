@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import signal
@@ -26,10 +27,12 @@ PACKAGES = {'magick': 'imagemagick', 'tesseract': 'tesseract', 'mpv': 'mpv',
             'pactl': 'libpulse', 'notify-send': 'libnotify', 'busctl': 'systemd',
             'grim': 'grim', 'slurp': 'slurp', 'wtype': 'wtype'}
 MODULES = ('PySide6', 'kokoro_onnx', 'numpy', 'soundfile', 'onnxruntime')
-# Nothing starts the runtime's Python before its receipt is checked (reader/runtime_receipt.py):
-# the launcher and the service run this check with the system Python first and stop when it fails.
-CHECK = (runtime_receipt.SYSTEM_PYTHON + ' -I %h/.local/share/kindle-reader/app/runtime_receipt.py check '
-         '%h/.local/share/kindle-reader/venv base')
+# Nothing starts the runtime's Python before its receipt is checked against the current
+# requirements (reader/runtime_receipt.py): the launcher and the service run check_command()
+# with the system Python first and stop when it fails.
+SAFE_PATH = re.compile(r'[A-Za-z0-9._/+-]+')
+KOKORO_LAUNCHER_MARKERS = ('Kindle Reader Kokoro-82M TTS Wrapper', 'Managed by Read Aloud',
+                           'Managed by ubruckhaus.simple-reader')
 child = None
 phase = ''
 
@@ -44,6 +47,31 @@ def missing_packages(language):
     else:
         result.extend('tesseract-data-' + lang for lang in dict.fromkeys(('eng', languages.ocr_language(language))))
     return list(dict.fromkeys(result))
+
+
+def app_sources(reader):
+    """The files setup installs into DATA/app (and the bridge compares with the installed ones)."""
+    return sorted(source for source in Path(reader).iterdir()
+                  if (source.suffix in ('.py', '.qml') or (source.name.startswith('requirements-') and source.suffix == '.txt'))
+                  and not source.name.startswith('test_'))
+
+
+def requirements_dir():
+    """The folder with the current requirements and runtime_receipt.py: the installed backend's
+    reader/ folder; set up from an AppImage (its folder is gone once it closes) the copies in
+    DATA/app. Spelled so it needs no quoting in a unit or shell line."""
+    appdir = os.environ.get('APPDIR')
+    ephemeral = bool(appdir) and (ROOT == Path(appdir) or Path(appdir) in ROOT.parents)
+    folder = str(DATA / 'app' if ephemeral else ROOT / 'reader')
+    if not SAFE_PATH.fullmatch(folder):
+        raise RuntimeError(tr('Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /'))
+    return folder
+
+
+def check_command():
+    """The receipt check of the base runtime against the current requirements."""
+    return (runtime_receipt.SYSTEM_PYTHON + ' -I ' + requirements_dir() + '/runtime_receipt.py check '
+            '%h/.local/share/kindle-reader/venv base')
 
 
 def runtime_verified():
@@ -153,9 +181,11 @@ def install_launcher(backup):
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
             shutil.copy2(path, backup / path.name)
-    # The runtime starts only with a current receipt; otherwise setup has to repair it.
+    # The runtime starts only with a receipt for the current requirements; otherwise setup has
+    # to repair it. The reader checks its Piper runtime against the same requirements.
     launcher.write_text('#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader (Maprisma Narrator)\n' +
-                        'if ! ' + runtime_receipt.SYSTEM_PYTHON + ' -I ' + shlex.quote(str(DATA / 'app/runtime_receipt.py')) +
+                        'export MAPRISMA_NARRATOR_REQUIREMENTS=' + requirements_dir() + '\n' +
+                        'if ! ' + runtime_receipt.SYSTEM_PYTHON + ' -I ' + requirements_dir() + '/runtime_receipt.py' +
                         ' check ' + shlex.quote(str(DATA / 'venv')) + ' base; then\n' +
                         '  notify-send -a "Maprisma Narrator" "Maprisma Narrator" ' +
                         shlex.quote(tr(runtime_receipt.NEEDS_SETUP)) + ' 2>/dev/null\n  exit 1\nfi\nexec ' +
@@ -163,6 +193,16 @@ def install_launcher(backup):
                         shlex.quote(str(DATA / 'app/reader.py')) + ' "$@"\n')
     launcher.chmod(0o755)
     desktop.write_text(template)
+    # Earlier releases wrote ~/.local/bin/kindle-kokoro-tts, which started the runtime's Python
+    # unchecked. The reader speaks through its own worker; the launcher is removed (backed up).
+    old = Path.home() / '.local/bin/kindle-kokoro-tts'
+    try:
+        text = old.read_text() if old.is_file() and not old.is_symlink() else ''
+    except (OSError, UnicodeError):
+        text = ''
+    if any(marker in text for marker in KOKORO_LAUNCHER_MARKERS):
+        shutil.copy2(old, backup / old.name)
+        old.unlink()
 
 
 def install(language, backend_only=False, engine=None, ocr_language=None, translator=None, variant=None, voice=None):
@@ -181,6 +221,7 @@ def install(language, backend_only=False, engine=None, ocr_language=None, transl
             languages.piper_voice_spec(language, voice)
         except ValueError:
             raise ValueError(tr('Invalid setup option'))
+    requirements_dir()  # the unit and launcher name this folder: refuse before anything changes
     DATA.mkdir(parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
     lock = os.open(DATA / 'setup.lock', flags, 0o600)
@@ -215,9 +256,7 @@ def install(language, backend_only=False, engine=None, ocr_language=None, transl
         run(['systemctl', '--user', 'stop', 'ocrvox.service']) if existing else None
         app = DATA / 'app'
         app.mkdir(exist_ok=True)
-        for source in (ROOT / 'reader').iterdir():
-            if not (source.suffix in ('.py', '.qml') or (source.name.startswith('requirements-') and source.suffix == '.txt')) or source.name.startswith('test_'):
-                continue
+        for source in app_sources(ROOT / 'reader'):
             target = app / source.name
             if target.exists():
                 shutil.copy2(target, backup / source.name)
@@ -236,7 +275,7 @@ PartOf=graphical-session.target
 After=graphical-session.target
 [Service]
 Type=simple
-ExecCondition=''' + CHECK + '''
+ExecCondition=''' + check_command() + '''
 ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
 Restart=on-failure
 RestartSec=3
@@ -258,13 +297,14 @@ UMask=0077
 [Service]
 # The runtime starts only with a current receipt (otherwise the start is skipped).
 ExecCondition=
-ExecCondition=''' + CHECK + '''
+ExecCondition=''' + check_command() + '''
 ExecStart=
 ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
 Environment=OCRVOX_BAR_WIDGET=1
 # No windows of its own: the bar icon is the COSMIC applet, the settings a Flutter app.
 Environment=QT_QPA_PLATFORM=offscreen
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=MAPRISMA_NARRATOR_REQUIREMENTS=''' + requirements_dir() + '''
 '''
         override_text += ''.join(line + '\n' for line in kept)
         override.write_text(override_text)

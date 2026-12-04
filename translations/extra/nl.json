@@ -345,5 +345,6 @@
   "Downloaded model pair failed the speech test": "Het gedownloade modelpaar is niet door de spraaktest gekomen",
   "Downloaded model pair is missing its default voice": "Het gedownloade modelpaar mist de standaardstem",
   "Piper generated an empty voice sample": "Piper heeft een leeg stemvoorbeeld gemaakt",
-  "The reader did not answer in time. Try again.": "Het leesprogramma antwoordde niet op tijd. Probeer het opnieuw."
+  "The reader did not answer in time. Try again.": "Het leesprogramma antwoordde niet op tijd. Probeer het opnieuw.",
+  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Verplaats Maprisma Narrator naar een map waarvan het pad alleen letters, cijfers en . _ + - / bevat"
 }

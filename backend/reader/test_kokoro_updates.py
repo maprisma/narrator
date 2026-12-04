@@ -54,7 +54,7 @@ class ModelUpdateTests(unittest.TestCase):
             active=Path(folder)/'active-models.json';base=Path(folder)
             assets=[(a[0],'https://example.test/','b'*64) for a in updates.ASSETS['de']]
             model=Mock();model.get_voices.return_value=['martin'];model.create.return_value=([.1],24000)
-            with patch.object(updates,'FOLDER',base), patch.object(updates,'ACTIVE',active), patch('kokoro_updates.upstream',return_value=('new',assets)), patch('kokoro_updates.download_asset'), patch('kokoro_compat.load',return_value=model), patch('kokoro_updates.write_launcher'):
+            with patch.object(updates,'FOLDER',base), patch.object(updates,'ACTIVE',active), patch('kokoro_updates.upstream',return_value=('new',assets)), patch('kokoro_updates.download_asset'), patch('kokoro_compat.load',return_value=model):
                 result=updates.update('de')
             self.assertFalse(result['available'])
             self.assertEqual(json.loads(active.read_text())['de']['revision'],'new')
@@ -72,8 +72,7 @@ class ModelUpdateTests(unittest.TestCase):
                 (target_dir / name).write_bytes(b'model-bytes')
             with patch.object(updates, 'FOLDER', base), patch.object(updates, 'ACTIVE', active), \
                  patch('install_kokoro.importlib.util.find_spec', return_value=object()), \
-                 patch('install_kokoro.download_asset', side_effect=fake_download), \
-                 patch('install_kokoro.write_launcher'):
+                 patch('install_kokoro.download_asset', side_effect=fake_download):
                 self.assertIsNone(updates.installed_variant('en'))
                 self.assertTrue(install_kokoro.install('en', variant='fp16'))
                 self.assertEqual(updates.installed_variant('en'), 'fp16')
@@ -136,8 +135,7 @@ class ModelUpdateTests(unittest.TestCase):
             with patch.object(updates, 'FOLDER', base), patch.object(updates, 'ACTIVE', active), \
                  patch('kokoro_updates.upstream', return_value=(revision, assets)), \
                  patch('kokoro_updates.download_asset'), \
-                 patch('kokoro_compat.load', return_value=model), \
-                 patch('kokoro_updates.write_launcher'):
+                 patch('kokoro_compat.load', return_value=model):
                 updates.update('en')
             saved = json.loads(active.read_text())['en']
             self.assertEqual(saved['variant'], 'fp16')

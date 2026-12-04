@@ -10,7 +10,7 @@ import re
 import tempfile
 import sys
 import urllib.request
-from install_kokoro import ASSETS, download_asset, valid_asset, write_launcher
+from install_kokoro import ASSETS, download_asset, valid_asset
 from languages import KOKORO, KOKORO_VARIANTS, kokoro_family
 
 FOLDER = Path.home() / '.local/share/kindle-reader/kokoro'
@@ -206,7 +206,6 @@ def update(language, progress=None, variant=None):
     if language == 'en':
         entry['variant'] = _variant_for_filename(assets[0][0]) or 'full'
     state[language] = entry
-    write_launcher()
     atomic_json(ACTIVE, state)
     report('Model update installed')
     return dict(language=language, revision=revision, available=False, message='Model update installed')

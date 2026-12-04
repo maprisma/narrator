@@ -29,26 +29,44 @@ class EngineTests(unittest.TestCase):
             paths[2].unlink()
             self.assertFalse(voice_is_available('piper-custom', settings))
 
-    def test_managed_piper_voice_needs_a_current_piper_receipt(self):
+    def test_piper_from_the_data_folder_needs_its_runtime_receipt(self):
         import runtime_receipt, reader
         with tempfile.TemporaryDirectory() as folder:
-            data = Path(folder); (data / 'piper-runtime').mkdir()
+            data = Path(folder); runtime = data / 'piper-runtime'; (runtime / 'bin').mkdir(parents=True)
+            runner = runtime / 'bin/piper'
             code = next(key for key, value in reader.VOICES.items() if value[2].startswith('managed:'))
+            custom = dict(piper_runner=str(runner), piper_model='/m.onnx', piper_config='/m.onnx.json')
             with patch.object(reader, 'DATA', data), patch('reader.engine_ready', return_value=True):
-                self.assertFalse(voice_is_available(code, {}))                       # missing
-                runtime_receipt.complete(data / 'piper-runtime', 'piper')
+                self.assertFalse(voice_is_available(code, {}))                       # managed, missing
+                self.assertFalse(voice_is_available('piper-custom', custom))         # same runtime as custom Piper
+                runtime_receipt.complete(runtime, 'piper')
                 self.assertTrue(voice_is_available(code, {}))                        # valid
+                self.assertTrue(voice_is_available('piper-custom', custom))
                 with patch.object(runtime_receipt, 'digest', return_value='0' * 64):
                     self.assertFalse(voice_is_available(code, {}))                   # stale
-                    # A chunk is not handed to an unverified Piper runtime either.
-                    subject = SimpleNamespace(settings=dict(DEFAULTS, voice=code), queue=['next'], fail=Mock(), speech_task=Mock())
-                    Reader.synthesize_chunk(subject, 'text', data / 'a.wav', data / 'a.txt')
-                subject.fail.assert_called_once()
-                self.assertIn('Run setup to repair it', subject.fail.call_args.args[0])
-                subject.speech_task.assert_not_called()
-                self.assertEqual(subject.queue, [])
-            # The legacy runner inside the reader's own runtime needs no Piper receipt.
-            self.assertTrue(reader.piper_runtime_verified(Path(folder) / 'venv/bin/piper'))
+                    self.assertFalse(voice_is_available('piper-custom', custom))
+                    for voice, settings in ((code, {}), ('piper-custom', custom)):
+                        subject = SimpleNamespace(settings=dict(DEFAULTS, voice=voice, **settings), queue=['next'],
+                                                  fail=Mock(), speech_task=Mock())
+                        Reader.synthesize_chunk(subject, 'text', data / 'a.wav', data / 'a.txt')
+                        subject.fail.assert_called_once()
+                        self.assertIn('Run setup to repair it', subject.fail.call_args.args[0])
+                        subject.speech_task.assert_not_called()
+                        self.assertEqual(subject.queue, [])
+                # Links and .. are resolved; other folders in the data folder (backups) never run.
+                (data / 'app').mkdir(); (data / 'backups/old/bin').mkdir(parents=True)
+                (data / 'link').symlink_to(runtime / 'bin')
+                with patch.object(runtime_receipt, 'digest', return_value='0' * 64):
+                    self.assertFalse(reader.piper_runtime_verified(data / 'app/../piper-runtime/bin/piper'))
+                    self.assertFalse(reader.piper_runtime_verified(data / 'link/piper'))
+                self.assertTrue(reader.piper_runtime_verified(data / 'app/../piper-runtime/bin/piper'))
+                self.assertFalse(reader.piper_runtime_verified(data / 'backups/old/bin/piper'))
+                self.assertTrue(reader.piper_runtime_verified('/usr/bin/piper'))    # your own Piper elsewhere
+                # The legacy runner in the reader's own runtime needs that runtime's receipt.
+                (data / 'venv/bin').mkdir(parents=True)
+                self.assertFalse(reader.piper_runtime_verified(data / 'venv/bin/piper'))
+                runtime_receipt.complete(data / 'venv', 'base')
+                self.assertTrue(reader.piper_runtime_verified(data / 'venv/bin/piper'))
 
     def test_voice_preview_does_not_scan_or_turn_page(self):
         subject = SimpleNamespace(enabled=False, settings=DEFAULTS.copy(), stop_speech=Mock(), pump_pipeline=Mock())

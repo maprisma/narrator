@@ -66,7 +66,8 @@ const translations = <String, Map<String, String>>{
     "Works offline with zero server setup": "Works offline with zero server setup",
     "en, es, fr, it, ja, pt, hi, zh · 54 voices": "en, es, fr, it, ja, pt, hi, zh · 54 voices",
     "{0} ({1})": "{0} ({1})",
-    "{0} · Local": "{0} · Local"
+    "{0} · Local": "{0} · Local",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /"
   },
   "de": {
     "Language": "Sprache",
@@ -415,7 +416,8 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "Das heruntergeladene Modellpaar hat den Sprachtest nicht bestanden",
     "Downloaded model pair is missing its default voice": "Dem heruntergeladenen Modellpaar fehlt die Standardstimme",
     "Piper generated an empty voice sample": "Piper hat eine leere Stimmprobe erzeugt",
-    "The reader did not answer in time. Try again.": "Das Leseprogramm hat nicht rechtzeitig geantwortet. Erneut versuchen."
+    "The reader did not answer in time. Try again.": "Das Leseprogramm hat nicht rechtzeitig geantwortet. Erneut versuchen.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Maprisma Narrator in einen Ordner verschieben, dessen Pfad nur Buchstaben, Ziffern und . _ + - / enthält"
   },
   "fr": {
     "Language": "Langue",
@@ -764,7 +766,8 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "La paire de modèles téléchargée a échoué au test vocal",
     "Downloaded model pair is missing its default voice": "Il manque la voix par défaut à la paire de modèles téléchargée",
     "Piper generated an empty voice sample": "Piper a généré un échantillon de voix vide",
-    "The reader did not answer in time. Try again.": "Le lecteur n’a pas répondu à temps. Réessayez."
+    "The reader did not answer in time. Try again.": "Le lecteur n’a pas répondu à temps. Réessayez.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Déplacez Maprisma Narrator dans un dossier dont le chemin ne contient que des lettres, des chiffres et . _ + - /"
   },
   "es": {
     "Language": "Idioma",
@@ -1113,7 +1116,8 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "El par de modelos descargado no superó la prueba de voz",
     "Downloaded model pair is missing its default voice": "Al par de modelos descargado le falta su voz predeterminada",
     "Piper generated an empty voice sample": "Piper generó una muestra de voz vacía",
-    "The reader did not answer in time. Try again.": "El lector no respondió a tiempo. Vuelve a intentarlo."
+    "The reader did not answer in time. Try again.": "El lector no respondió a tiempo. Vuelve a intentarlo.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Mueve Maprisma Narrator a una carpeta cuya ruta solo tenga letras, dígitos y . _ + - /"
   },
   "it": {
     "Language": "Lingua",
@@ -1462,7 +1466,8 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "La coppia di modelli scaricata non ha superato la prova vocale",
     "Downloaded model pair is missing its default voice": "Alla coppia di modelli scaricata manca la voce predefinita",
     "Piper generated an empty voice sample": "Piper ha generato un campione vocale vuoto",
-    "The reader did not answer in time. Try again.": "Il lettore non ha risposto in tempo. Riprova."
+    "The reader did not answer in time. Try again.": "Il lettore non ha risposto in tempo. Riprova.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Sposta Maprisma Narrator in una cartella il cui percorso contenga solo lettere, cifre e . _ + - /"
   },
   "pt": {
     "Language": "Idioma",
@@ -1811,7 +1816,8 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "O par de modelos transferido falhou no teste de voz",
     "Downloaded model pair is missing its default voice": "Falta a voz predefinida ao par de modelos transferido",
     "Piper generated an empty voice sample": "O Piper gerou uma amostra de voz vazia",
-    "The reader did not answer in time. Try again.": "O leitor não respondeu a tempo. Tente novamente."
+    "The reader did not answer in time. Try again.": "O leitor não respondeu a tempo. Tente novamente.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Mova o Maprisma Narrator para uma pasta cujo caminho tenha apenas letras, algarismos e . _ + - /"
   },
   "nl": {
     "Language": "Taal",
@@ -2160,7 +2166,8 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "Het gedownloade modelpaar is niet door de spraaktest gekomen",
     "Downloaded model pair is missing its default voice": "Het gedownloade modelpaar mist de standaardstem",
     "Piper generated an empty voice sample": "Piper heeft een leeg stemvoorbeeld gemaakt",
-    "The reader did not answer in time. Try again.": "Het leesprogramma antwoordde niet op tijd. Probeer het opnieuw."
+    "The reader did not answer in time. Try again.": "Het leesprogramma antwoordde niet op tijd. Probeer het opnieuw.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Verplaats Maprisma Narrator naar een map waarvan het pad alleen letters, cijfers en . _ + - / bevat"
   },
   "pl": {
     "Language": "Język",
@@ -2509,6 +2516,7 @@ const translations = <String, Map<String, String>>{
     "Downloaded model pair failed the speech test": "Pobrana para modeli nie przeszła testu mowy",
     "Downloaded model pair is missing its default voice": "W pobranej parze modeli brakuje domyślnego głosu",
     "Piper generated an empty voice sample": "Piper wygenerował pustą próbkę głosu",
-    "The reader did not answer in time. Try again.": "Czytnik nie odpowiedział na czas. Spróbuj ponownie."
+    "The reader did not answer in time. Try again.": "Czytnik nie odpowiedział na czas. Spróbuj ponownie.",
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Przenieś Maprisma Narrator do folderu, którego ścieżka zawiera tylko litery, cyfry oraz . _ + - /"
   }
 };

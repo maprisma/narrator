@@ -28,7 +28,7 @@ def install(data, language, run, report, voice_id=None):
     python = runtime / 'bin/python'
     report('Preparing separate Piper runtime…', 'runtime')
     # Runs only with a current receipt; otherwise made again from the system Python.
-    if not (python.exists() and runtime_receipt.verified(runtime, 'piper')):
+    if not (python.exists() and (runtime / 'bin/piper').is_file() and runtime_receipt.verified(runtime, 'piper')):
         runtime_receipt.rebuild(runtime, 'piper', lambda argv: run(argv, stream=True),
                                 getattr(sys, '_base_executable', sys.executable), data / 'backups')
     prefix, name, model_digest, config_digest, size = piper_voice_spec(language, voice_id)

@@ -171,10 +171,21 @@ for _vid, _lang, _file, _label in _piper_extra_entries():
 
 
 def piper_runtime_verified(runner):
-    """A runner of the separate Piper runtime runs only with that runtime's current receipt
-    (the legacy runner in the reader's own runtime was checked when the reader started)."""
-    runtime = DATA / 'piper-runtime'
-    return runtime not in Path(runner).parents or runtime_receipt.verified(runtime, 'piper')
+    """A Piper runner that resolves into the reader's data folder runs only from one of its
+    runtimes with that runtime's current receipt (venv: base, piper-runtime: piper); anything
+    else there (backups, half-made runtimes) never runs. A Piper of your own elsewhere is your
+    choice. The path is resolved first, so links and .. cannot hide where it points."""
+    try:
+        real = Path(os.path.realpath(runner))
+        data = Path(os.path.realpath(DATA))
+    except (OSError, ValueError):
+        return False
+    if real != data and data not in real.parents:
+        return True
+    for folder, name in (('venv', 'base'), ('piper-runtime', 'piper')):
+        if data / folder in real.parents:
+            return runtime_receipt.verified(DATA / folder, name)
+    return False
 
 
 def _managed_extra_settings(filename):
@@ -298,7 +309,8 @@ def _piper_voices_payload(language):
             entry = dict(item)
             filename = entry.get('filename') or ''
             if filename:
-                entry['installed'] = engine_ready(_managed_extra_settings(filename), 'piper')
+                managed = _managed_extra_settings(filename)
+                entry['installed'] = piper_runtime_verified(managed['piper_runner']) and engine_ready(managed, 'piper')
             result.append(entry)
     return result
 
@@ -331,7 +343,7 @@ def voice_is_available(key, settings=None):
                 settings = json.loads(CONFIG.read_text())
             except (OSError, ValueError):
                 settings = {}
-        return engine_ready(settings, engine)
+        return engine_ready(settings, engine) and (engine != 'piper' or piper_runtime_verified(engine_files(settings, engine)[0]))
     def executable(path):
         return Path(path).is_file() and os.access(path, os.X_OK)
     def present(path):
@@ -340,8 +352,6 @@ def voice_is_available(key, settings=None):
         except OSError:
             return False
     if engine == 'kokoro':
-        if not executable(HOME / '.local/bin/kindle-kokoro-tts'):
-            return False
         if not all(importlib.util.find_spec(name) is not None for name in ('kokoro_onnx', 'soundfile', 'onnxruntime')):
             return False
         if reference.startswith('custom-file:'):
@@ -358,7 +368,7 @@ def voice_is_available(key, settings=None):
         managed = _managed_extra_settings(reference.split(':', 2)[2])
         return piper_runtime_verified(managed['piper_runner']) and engine_ready(managed, 'piper')
     if engine == 'piper':
-        return executable(DATA / 'venv/bin/piper') and all(present(DATA / 'voices' / name) for name in (reference, reference + '.json'))
+        return piper_runtime_verified(DATA / 'venv/bin/piper') and executable(DATA / 'venv/bin/piper') and all(present(DATA / 'voices' / name) for name in (reference, reference + '.json'))
     if engine == 'qwen':
         runner = HOME / '.local/bin/llama-tts'
         if not executable(runner):
@@ -1698,20 +1708,11 @@ class Reader(QObject):
             custom_files = [Path(managed['piper_runner']), Path(managed['piper_model']), Path(managed['piper_config'])]
         elif engine == 'kokoro' and reference.startswith('custom-file:'):
             reference = reference.split(':', 1)[1]
-        if (reference.startswith(('managed:', 'managed-extra:')) and self.settings.get('provider', 'Local') != 'Online'
-                and not piper_runtime_verified(custom_files[0])):
-            self.queue.clear()
-            self.fail('Voice generation failed. Press ▶ Start to retry.\n' + runtime_receipt.NEEDS_SETUP)
-            return
         if self.settings.get('provider', 'Local') == 'Online':
             args = [sys.executable, Path(__file__).with_name('online_provider.py')]
             online_payload = json.dumps({'settings': self.settings, 'token': self.online_token, 'input': str(txt_file), 'output': str(wav_file)})
         elif engine == 'kokoro':
-            args = [HOME / '.local/bin/kindle-kokoro-tts',
-                    '-m', reference,
-                    '-i', txt_file, '-o', wav_file,
-                    '-s', '1.0',  # Playback applies speed once, consistently across engines.
-                    '-l', speech_language(self.settings)]
+            args = None  # spoken by the reader's own Kokoro worker below
         elif engine == 'qwen':
             args = [custom_files[0] if custom_files else HOME / '.local/bin/llama-tts',
                     '-m', custom_files[1] if custom_files else QWEN_MODEL_DIR / 'Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf',
@@ -1726,6 +1727,10 @@ class Reader(QObject):
                     '--input-file', txt_file, '-f', wav_file]
             if custom_files:
                 args += ['-c', custom_files[2]]
+            if not piper_runtime_verified(args[0]):
+                self.queue.clear()
+                self.fail('Voice generation failed. Press ▶ Start to retry.\n' + runtime_receipt.NEEDS_SETUP)
+                return
 
         if self.player is None:
             self.update('Preparing voice…')
@@ -2354,9 +2359,9 @@ class Reader(QObject):
                             kokoro_checking=self.kokoro_checking, kokoro_updates=self.kokoro_updates,
                             kokoro_packs=_kokoro_packs_payload(self.settings),
                             piper_voices=_piper_voices_payload(speech_language(self.settings)),
-                            engines={'piper': engine_ready(self.settings, 'piper'), 'qwen': engine_ready(self.settings, 'qwen')},
+                            engines={'piper': engine_ready(self.settings, 'piper') and piper_runtime_verified(engine_files(self.settings, 'piper')[0]), 'qwen': engine_ready(self.settings, 'qwen')},
                             probed_settings=self.probed_settings, probed_voices=self.probed_voices,
-                            piper_installations={lang: installed_settings(DATA, lang) for lang in PIPER if engine_ready(installed_settings(DATA, lang), 'piper')},
+                            piper_installations={lang: installed_settings(DATA, lang) for lang in PIPER if piper_runtime_verified(DATA / 'piper-runtime/bin/piper') and engine_ready(installed_settings(DATA, lang), 'piper')},
                             audio_outputs=outputs(), verified_provider=getattr(self, 'verified_provider', None),
                             settings=getattr(self, 'preview_original', None) or self.settings, key_ready=bool(self.online_token), online_models=self.online_models, models_loading=self.models_loading, provider_status=self.kokoro_install_status(), installing_kokoro=self.installing_kokoro, kokoro_languages={code: voice_is_available(next(k for k, v in VOICES.items() if v[1] == 'kokoro' and kokoro_voice_language(v[2]) == code), self.settings) for code in KOKORO}, languages=languages.options(), desktop_language=languages.default_language(),
                             translation_status=self.translator_install_status(), translator_models=self.translator_models,
