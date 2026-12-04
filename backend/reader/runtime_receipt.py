@@ -34,8 +34,19 @@ NEEDS_SETUP = 'Reader did not become ready. Run setup to repair it.'
 PIP = {'base': (), 'piper': ('--only-binary=:all:',)}
 
 
-# The backend's reader/ folder (see the module docstring); this folder when run from there.
-REQUIREMENTS = Path(os.environ.get('MAPRISMA_NARRATOR_REQUIREMENTS') or HERE)
+# The backend's reader/ folder (see the module docstring). Defaults strictly to HERE so
+# setup, bridge, and the `check` CLI always verify against this backend's requirements;
+# only the installed reader copy in DATA/app opts into MAPRISMA_NARRATOR_REQUIREMENTS.
+REQUIREMENTS = HERE
+
+
+def use_env():
+    """Opt-in for the installed reader copy in DATA/app: point REQUIREMENTS at the
+    backend folder passed in MAPRISMA_NARRATOR_REQUIREMENTS."""
+    folder = os.environ.get('MAPRISMA_NARRATOR_REQUIREMENTS')
+    if folder:
+        global REQUIREMENTS
+        REQUIREMENTS = Path(folder)
 
 
 def requirements(name):

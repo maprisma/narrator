@@ -23,6 +23,7 @@ from kokoro_updates import model_paths
 from audio_output import outputs, validate_output, playback_output
 from install_piper import installed_settings
 import runtime_receipt
+runtime_receipt.use_env()
 import languages
 from languages import KOKORO, PIPER, kokoro_voice_language
 from translator import nllb_ready
@@ -171,16 +172,22 @@ for _vid, _lang, _file, _label in _piper_extra_entries():
 
 
 def piper_runtime_verified(runner):
-    """A Piper runner that resolves into the reader's data folder runs only from one of its
-    runtimes with that runtime's current receipt (venv: base, piper-runtime: piper); anything
-    else there (backups, half-made runtimes) never runs. A Piper of your own elsewhere is your
-    choice. The path is resolved first, so links and .. cannot hide where it points."""
+    """A Piper runner inside the reader's data folder runs only from one of its runtimes with
+    that runtime's current receipt (venv: base, piper-runtime: piper); anything else there
+    (backups, half-made runtimes, links into or out of them) never runs. A Piper of your own
+    elsewhere is your choice. Both the lexical path and the resolved target are checked."""
+    if not runner:
+        return False
     try:
+        lex = Path(os.path.normpath(os.path.abspath(runner)))
+        data_lex = Path(os.path.normpath(os.path.abspath(DATA)))
         real = Path(os.path.realpath(runner))
         data = Path(os.path.realpath(DATA))
     except (OSError, ValueError):
         return False
-    if real != data and data not in real.parents:
+    inside_lex = lex in (data_lex, data) or data_lex in lex.parents or data in lex.parents
+    inside_real = real == data or data in real.parents
+    if not inside_lex and not inside_real:
         return True
     for folder, name in (('venv', 'base'), ('piper-runtime', 'piper')):
         if data / folder in real.parents:

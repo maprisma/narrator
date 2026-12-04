@@ -81,7 +81,8 @@ def main(argv):
                 data = os.environ.get('XDG_DATA_HOME', '')
                 data = Path(data) if data.startswith('/') else Path.home() / '.local/share'
                 app = data / 'maprisma-narrator/settings/maprisma-narrator'
-                subprocess.Popen([str(app) if app.is_file() else 'maprisma-narrator'],
+                env = {k: v for k, v in os.environ.items() if k != 'MAPRISMA_NARRATOR_REQUIREMENTS'}
+                subprocess.Popen([str(app) if app.is_file() else 'maprisma-narrator'], env=env,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             print('Unknown command: ' + ' '.join(argv), file=sys.stderr)

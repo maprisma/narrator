@@ -67,6 +67,25 @@ class EngineTests(unittest.TestCase):
                 self.assertFalse(reader.piper_runtime_verified(data / 'venv/bin/piper'))
                 runtime_receipt.complete(data / 'venv', 'base')
                 self.assertTrue(reader.piper_runtime_verified(data / 'venv/bin/piper'))
+                self.assertFalse(reader.piper_runtime_verified(''))
+                # A symlink inside the data folder pointing outside it never bypasses the receipt check.
+                with tempfile.TemporaryDirectory() as outside:
+                    ext = Path(outside) / 'piper'
+                    ext.write_text('#!/bin/sh\n')
+                    (runtime / 'bin/piper').symlink_to(ext)
+                    self.assertFalse(reader.piper_runtime_verified(runner))
+                    self.assertFalse(voice_is_available(code, {}))
+                    self.assertFalse(voice_is_available('piper-custom', custom))
+                    (runtime / 'bin/piper').unlink()
+                    ext_rt = Path(outside) / 'ext-rt'
+                    (ext_rt / 'bin').mkdir(parents=True)
+                    (ext_rt / 'bin/piper').write_text('#!/bin/sh\n')
+                    import shutil
+                    shutil.rmtree(runtime)
+                    runtime.symlink_to(ext_rt)
+                    self.assertFalse(reader.piper_runtime_verified(runner))
+                    self.assertFalse(voice_is_available(code, {}))
+                    self.assertFalse(voice_is_available('piper-custom', custom))
 
     def test_voice_preview_does_not_scan_or_turn_page(self):
         subject = SimpleNamespace(enabled=False, settings=DEFAULTS.copy(), stop_speech=Mock(), pump_pipeline=Mock())

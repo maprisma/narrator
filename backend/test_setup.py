@@ -281,6 +281,7 @@ class ReceiptTests(unittest.TestCase):
             data, source = fake_runtime(Path(folder))
             complete_with(source / 'reader', data / 'venv')
             code = ('import sys; sys.path.insert(0, sys.argv[1]); import runtime_receipt; '
+                    'runtime_receipt.use_env(); '
                     'sys.exit(0 if runtime_receipt.verified(sys.argv[2], "base") else 1)')
             def check(env):
                 return subprocess.run([sys.executable, '-I', '-c', code, str(data / 'app'), str(data / 'venv')], env=env).returncode
@@ -289,6 +290,28 @@ class ReceiptTests(unittest.TestCase):
             change_requirements(source)
             self.assertEqual(check(env), 1)
             self.assertEqual(check({}), 0)        # only the stale app copy would still match
+            # The `check` CLI and direct imports (setup/bridge) ignore any ambient env var and use HERE.
+            stale_env = {'MAPRISMA_NARRATOR_REQUIREMENTS': str(data / 'app')}
+            cli = subprocess.run([sys.executable, '-I', str(source / 'reader/runtime_receipt.py'),
+                                  'check', str(data / 'venv'), 'base'], env=stale_env,
+                                 capture_output=True)
+            self.assertEqual(cli.returncode, 1)
+            direct = subprocess.run([sys.executable, '-I', '-c',
+                                     'import sys; sys.path.insert(0, sys.argv[1]); import runtime_receipt; '
+                                     'sys.exit(0 if runtime_receipt.verified(sys.argv[2], "base") else 1)',
+                                     str(source / 'reader'), str(data / 'venv')], env=stale_env)
+            self.assertEqual(direct.returncode, 1)
+
+    def test_open_settings_strips_requirements_env_var(self):
+        import os, sys
+        sys.path.insert(0, str(Path(setup.__file__).resolve().parent / 'reader'))
+        import cosmic_desktop
+        with patch.object(cosmic_desktop, 'call', side_effect=RuntimeError('no dbus')), \
+             patch.dict(os.environ, {'MAPRISMA_NARRATOR_REQUIREMENTS': '/stale/app'}, clear=False), \
+             patch.object(cosmic_desktop.subprocess, 'Popen') as popen:
+            self.assertEqual(cosmic_desktop.main(['open-settings']), 0)
+            popen.assert_called_once()
+            self.assertNotIn('MAPRISMA_NARRATOR_REQUIREMENTS', popen.call_args.kwargs['env'])
 
     def test_unverified_runtime_is_made_again_never_run(self):
         import runtime_receipt as receipt, sys
