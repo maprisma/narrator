@@ -1,8 +1,9 @@
 /// Pure-Dart Ask AI engine and local LLM server prober for Maprisma Narrator.
 ///
 /// Discovers signed-in CLI AI helpers (`claude`, `codex`, `pi`, `hermes`, never local) and `maprisma_core_kit`'s `helpersCatalog()`) with strictly tool-disabled
-/// argv (never a shell) and direct local loopback LLM servers (Ollama `:11434`,
-/// llama-server `:8080`, LM Studio `:1234`), builds a compact voice/model advisor prompt
+/// argv (never a shell) and direct loopback model servers (llama-server `:8080` and LM Studio
+/// `:1234`, the only local helpers; Ollama `:11434`, never local because it can forward a
+/// question to a cloud model), builds a compact voice/model advisor prompt
 /// from Narrator's live state, and parses bounded plain-text answers with strictly
 /// validated, URL-free 1-click actions.
 library;
@@ -952,7 +953,7 @@ final class _AskToken {
 }
 
 /// Production Ask AI runner using `maprisma_core_kit` CLI discovery and
-/// loopback HTTP local LLM servers (Ollama, llama-server, LM Studio).
+/// loopback HTTP model servers (llama-server, LM Studio, Ollama).
 class SystemNarratorAskRunner implements NarratorAskRunner {
   SystemNarratorAskRunner({
     String? home,
@@ -1037,10 +1038,12 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   @override
   Future<List<DetectedLocalLlmServer>> probeLocalServers() async {
     if (!probeLocal) return const [];
+    // Same order as the helpers: llama.cpp / LM Studio first, Ollama last (Translation's
+    // default server is the first one found).
     final results = await Future.wait([
       _probeOpenAiEndpoint(name: 'llama.cpp', port: llamaPort),
-      _probeOllamaEndpoint(port: ollamaPort),
       _probeOpenAiEndpoint(name: 'LM Studio', port: lmStudioPort),
+      _probeOllamaEndpoint(port: ollamaPort),
     ]);
     return [
       for (final s in results) ?s,
@@ -1159,7 +1162,8 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       }
     }
 
-    return out;
+    // One order everywhere: llama-server / LM Studio, then Ollama, AI agents last.
+    return orderNarratorHelpers(out);
   }
 
   Future<List<NarratorAiHelper>> _probeOllamaHelpers() async {
@@ -1186,10 +1190,14 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
           name: 'Ollama · $id',
           installed: true,
           ready: true,
-          local: !isRemote,
+          // Never local: Ollama can forward a question to a cloud model, and /api/chat
+          // names the model only, so no question is promised to stay on this PC. The
+          // cloud-name check above only words the note; it is no promise either.
+          local: false,
           note: isRemote
               ? 'Ollama cloud-backed model via 127.0.0.1:$ollamaPort.'
-              : 'Direct local Ollama model (127.0.0.1:$ollamaPort).',
+              : 'Ollama model via 127.0.0.1:$ollamaPort; Ollama can forward a question '
+                    'to a cloud model, so Narrator does not promise that it stays on this PC.',
           verified: true,
         ),
       );
@@ -1292,6 +1300,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       if (helperId.startsWith('ollama:')) {
         raw = await _askLoopbackLlm(
           kind: 'ollama',
+          server: 'Ollama',
           model: helperId.substring(7),
           port: ollamaPort,
           prompt: prompt,
@@ -1300,6 +1309,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       } else if (helperId.startsWith('llama:')) {
         raw = await _askLoopbackLlm(
           kind: 'openai',
+          server: 'llama-server',
           model: helperId.substring(6),
           port: llamaPort,
           prompt: prompt,
@@ -1308,6 +1318,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       } else if (helperId.startsWith('lmstudio:')) {
         raw = await _askLoopbackLlm(
           kind: 'openai',
+          server: 'LM Studio',
           model: helperId.substring(9),
           port: lmStudioPort,
           prompt: prompt,
@@ -1337,8 +1348,12 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     }
   }
 
+  /// Sends one question to a loopback model server, exactly once: any failure (also
+  /// HTTP 503 while a model loads) is an error, never a retry or a weaker resend, and
+  /// no server or service (also not `ollama.service`) is ever started for it.
   Future<String> _askLoopbackLlm({
     required String kind,
+    required String server,
     required String model,
     required int port,
     required String prompt,
@@ -1369,6 +1384,10 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
             ],
           };
 
+    // A server that is down is an error; nothing is started for the question.
+    if (loopbackListeners(port, procNet: procNet)?.isEmpty ?? false) {
+      throw NarratorAiError('$server is not running.');
+    }
     // Neither the question nor Narrator's state goes to another user's server.
     if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) {
       throw NarratorAiError(LoopbackNotOwned(port).toString());
@@ -1388,7 +1407,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       final res = await req.close().timeout(timeout);
       if (token.cancelled) throw NarratorAiError('Request cancelled.');
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw NarratorAiError('Local LLM returned HTTP ${res.statusCode}.');
+        throw NarratorAiError('$server returned HTTP ${res.statusCode}.');
       }
       final rawBytes = await _readBoundedHttp(
         res,
@@ -1405,10 +1424,10 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       try {
         decoded = jsonDecode(utf8.decode(rawBytes, allowMalformed: true));
       } on FormatException {
-        throw NarratorAiError('Invalid JSON reply from local LLM.');
+        throw NarratorAiError('Invalid JSON reply from $server.');
       }
       if (decoded is! Map) {
-        throw NarratorAiError('Invalid JSON reply from local LLM.');
+        throw NarratorAiError('Invalid JSON reply from $server.');
       }
       String? content;
       if (isOllama) {
@@ -1426,7 +1445,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
         }
       }
       if (content == null || content.trim().isEmpty) {
-        throw NarratorAiError('Empty reply from local LLM.');
+        throw NarratorAiError('Empty reply from $server.');
       }
       if (utf8.encode(content).length > narratorAskMaxOutputBytes) {
         throw NarratorAiError('The AI answer exceeded the size limit.');
@@ -1440,7 +1459,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       throw NarratorAiError(e.toString());
     } on Object catch (e) {
       if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      throw NarratorAiError('Local LLM request failed: $e');
+      throw NarratorAiError('$server request failed: $e');
     } finally {
       client.close(force: true);
       if (identical(_activeHttpClient, client)) _activeHttpClient = null;

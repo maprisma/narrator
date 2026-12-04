@@ -140,6 +140,47 @@ void main() {
         resolveNarratorAiHelper(helpers: [helpers.first, helpers.last])?.id,
         'claude',
       );
+      // A shared choice that is not ready is never replaced by another helper.
+      expect(
+        resolveNarratorAiHelper(sharedHelper: 'codex', helpers: helpers),
+        isNull,
+      );
+      expect(
+        narratorChosenHelperId(appHelper: 'auto', sharedHelper: 'codex'),
+        'codex',
+      );
+    });
+
+    test('Ollama is never local; one order: llama-server / LM Studio, Ollama, agents', () {
+      expect(isNarratorLocalHelperId('llama:qwen3'), isTrue);
+      expect(isNarratorLocalHelperId('lmstudio:qwen3'), isTrue);
+      expect(isNarratorLocalHelperId('ollama:qwen3:8b'), isFalse);
+      expect(isNarratorLocalHelperId('pi'), isFalse);
+      expect(isNarratorOllamaHelperId('ollama:qwen3:8b'), isTrue);
+      expect(
+        [for (final id in ['claude', 'ollama:a', 'lmstudio:b', 'llama:c']) narratorHelperTier(id)],
+        [2, 1, 0, 0],
+      );
+
+      const helpers = [
+        NarratorAiHelper(id: 'claude', name: 'Claude Code', ready: true),
+        NarratorAiHelper(id: 'ollama:qwen3:8b', name: 'Ollama · qwen3:8b', ready: true),
+        NarratorAiHelper(id: 'lmstudio:qwen3', name: 'LM Studio · qwen3', ready: true, local: true),
+        NarratorAiHelper(id: 'llama:qwen3', name: 'Local LLM · qwen3', ready: true, local: true),
+      ];
+      expect(readyNarratorHelperIds(helpers), [
+        'lmstudio:qwen3',
+        'llama:qwen3',
+        'ollama:qwen3:8b',
+        'claude',
+      ]);
+      // Automatic: llama-server / LM Studio, else Ollama, else an agent.
+      expect(resolveNarratorAiHelper(helpers: helpers)?.id, 'lmstudio:qwen3');
+      expect(
+        resolveNarratorAiHelper(helpers: [helpers[0], helpers[1]])?.id,
+        'ollama:qwen3:8b',
+      );
+      expect(resolveNarratorAiHelper(helpers: [helpers[0]])?.id, 'claude');
     });
   });
 
@@ -197,6 +238,104 @@ void main() {
           languageCode: 'en',
         ),
         throwsA(isA<NarratorAiError>()),
+      );
+    });
+  });
+
+  group('ask_ai.dart · Ollama is a model server, never local', () {
+    Future<(HttpServer, List<String>)> ollama({int chatStatus = 200}) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final seen = <String>[];
+      server.listen((req) async {
+        seen.add(req.uri.path);
+        await req.drain<void>();
+        if (req.uri.path == '/api/tags') {
+          req.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'models': [
+                {'name': 'qwen3:8b'},
+                {'name': 'gpt-oss:120b-cloud'},
+              ],
+            }));
+        } else if (req.uri.path == '/api/chat') {
+          req.response.statusCode = chatStatus;
+          req.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({
+              'message': {'role': 'assistant', 'content': 'Use Kokoro.'},
+            }));
+        } else {
+          req.response.statusCode = 404;
+        }
+        await req.response.close();
+      });
+      return (server, seen);
+    }
+
+    SystemNarratorAskRunner runnerFor(int ollamaPort, {String? procNet}) =>
+        SystemNarratorAskRunner(
+          home: Directory.systemTemp.path,
+          environment: const {'PATH': '/nonexistent'},
+          llamaPort: 0,
+          lmStudioPort: 0,
+          ollamaPort: ollamaPort,
+          catalogOverride: (version: 1, helpers: const []),
+          procNet: procNet ?? '/proc/net',
+        );
+
+    test('every Ollama model is listed as not local; AI agents come last', () async {
+      final (server, _) = await ollama();
+      addTearDown(server.close);
+      final helpers = await runnerFor(server.port).discoverHelpers();
+      final models = helpers.where((h) => h.id.startsWith('ollama:')).toList();
+      expect(models.map((h) => h.id), ['ollama:qwen3:8b', 'ollama:gpt-oss:120b-cloud']);
+      expect(models.every((h) => !h.local), isTrue);
+      expect(helpers.where((h) => h.local), isEmpty);
+      // Model servers before AI agents in the discovered list.
+      final firstAgent = helpers.indexWhere((h) => narratorHelperTier(h.id) == 2);
+      final lastOllama = helpers.lastIndexWhere((h) => h.id.startsWith('ollama:'));
+      expect(firstAgent == -1 || firstAgent > lastOllama, isTrue);
+    });
+
+    test('an Ollama question is sent once: 503 is an error, never a resend', () async {
+      final (server, seen) = await ollama(chatStatus: 503);
+      addTearDown(server.close);
+      await expectLater(
+        runnerFor(server.port).ask(
+          helperId: 'ollama:qwen3:8b',
+          helperName: 'Ollama · qwen3:8b',
+          userPrompt: 'Which voice?',
+          languageCode: 'en',
+        ),
+        throwsA(isA<NarratorAiError>().having(
+          (e) => e.message,
+          'message',
+          'Ollama returned HTTP 503.',
+        )),
+      );
+      expect(seen, ['/api/chat']);
+    });
+
+    test('Ollama down is "Ollama is not running"; nothing is started', () async {
+      final proc = Directory.systemTemp.createTempSync('narrator-proc-net-');
+      addTearDown(() => proc.deleteSync(recursive: true));
+      const header =
+          '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
+      File('${proc.path}/tcp').writeAsStringSync(header);
+      File('${proc.path}/tcp6').writeAsStringSync(header);
+      await expectLater(
+        runnerFor(11434, procNet: proc.path).ask(
+          helperId: 'ollama:qwen3:8b',
+          helperName: 'Ollama · qwen3:8b',
+          userPrompt: 'Which voice?',
+          languageCode: 'en',
+        ),
+        throwsA(isA<NarratorAiError>().having(
+          (e) => e.message,
+          'message',
+          'Ollama is not running.',
+        )),
       );
     });
   });

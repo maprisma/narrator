@@ -162,6 +162,13 @@ class _AskAiCardState extends State<AskAiCard> {
         !active.local &&
         widget.settings.tokenHint &&
         !_tokenHintDismissed;
+    // A helper chosen here or in Maprisma Settings that is not ready is never replaced.
+    final chosenId = narratorChosenHelperId(
+      appHelper: widget.settings.helper,
+      sharedHelper: widget.sharedHelperId,
+    );
+    final chosenMissing =
+        active == null && chosenId.isNotEmpty && !widget.loadingHelpers;
 
     return PrefGroup(
       key: const ValueKey('narrator-ask-ai-group'),
@@ -192,7 +199,22 @@ class _AskAiCardState extends State<AskAiCard> {
                 onRefresh: widget.onRefreshHelpers,
               ),
 
-              // Subtle closable cloud-token notice (never shown for local helpers)
+              if (chosenMissing) ...[
+                const SizedBox(height: AppSpace.sm),
+                Text(
+                  trf(
+                    '{0} is not available. Start it or choose another helper.',
+                    [chosenId],
+                  ),
+                  key: const ValueKey('narrator-ask-ai-helper-missing'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.error,
+                  ),
+                ),
+              ],
+
+              // Subtle closable notice: tokens for an agent, possible cloud forwarding for
+              // Ollama (never shown for llama-server / LM Studio)
               if (showTokenNotice) ...[
                 const SizedBox(height: AppSpace.sm),
                 Container(
@@ -216,10 +238,15 @@ class _AskAiCardState extends State<AskAiCard> {
                       const SizedBox(width: AppSpace.sm),
                       Expanded(
                         child: Text(
-                          trf(
-                            'Uses your {0} account/tokens when you press Ask. Pick a local LLM for zero cloud usage.',
-                            [active.name],
-                          ),
+                          isNarratorOllamaHelperId(active.id)
+                              ? tr(
+                                  'Ollama can forward a question to a cloud model, so Maprisma Narrator does not promise that it stays on this PC. Pick llama.cpp or LM Studio for questions that never leave this computer.',
+                                )
+                              : trf(
+                                  'Uses your {0} account/tokens when you press Ask. Pick llama.cpp or LM Studio for zero cloud usage.',
+                                  [active.name],
+                                ),
+                          key: const ValueKey('narrator-ask-ai-token-hint-text'),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),

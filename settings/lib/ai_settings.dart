@@ -172,7 +172,32 @@ NarratorAiSettings saveAiSettings({
   return updated;
 }
 
-/// Descriptor of a discovered CLI AI agent or local loopback LLM model.
+/// Whether [id] is a model that answers on this PC: only Narrator's direct loopback
+/// llama-server (`llama:`) and LM Studio (`lmstudio:`) models. Never an Ollama model
+/// ([isNarratorOllamaHelperId]): Ollama can forward a question to a cloud model, and its chat
+/// request names the model only, so nothing guarantees per question that it stays here.
+/// AI agents are never local either.
+bool isNarratorLocalHelperId(String id) =>
+    id.startsWith('llama:') || id.startsWith('lmstudio:');
+
+/// Whether [id] is a model of the loopback Ollama server: a model server, but not local.
+bool isNarratorOllamaHelperId(String id) => id.startsWith('ollama:');
+
+/// Automatic's order, the same for every list, the shown helper and the helper a question
+/// goes to: 0 = llama-server / LM Studio, 1 = Ollama, 2 = AI agents.
+int narratorHelperTier(String id) =>
+    isNarratorLocalHelperId(id) ? 0 : (isNarratorOllamaHelperId(id) ? 1 : 2);
+
+/// [helpers] in Automatic's order ([narratorHelperTier]), stable within a tier.
+List<NarratorAiHelper> orderNarratorHelpers(
+  Iterable<NarratorAiHelper> helpers,
+) => [
+  for (var tier = 0; tier < 3; tier++)
+    for (final h in helpers)
+      if (narratorHelperTier(h.id) == tier) h,
+];
+
+/// Descriptor of a discovered CLI AI agent or loopback model server model.
 class NarratorAiHelper {
   const NarratorAiHelper({
     required this.id,
@@ -188,6 +213,9 @@ class NarratorAiHelper {
   final String name;
   final bool installed;
   final bool ready;
+
+  /// The question stays on this PC: only llama-server and LM Studio models
+  /// ([isNarratorLocalHelperId]), never Ollama or an AI agent.
   final bool local;
   final String note;
   final bool verified;
@@ -209,18 +237,18 @@ class NarratorAiHelper {
       Object.hash(id, name, installed, ready, local, note, verified);
 }
 
-/// Returns only helpers that are ready to answer right now.
+/// Returns only helpers that are ready to answer right now, in Automatic's order
+/// ([orderNarratorHelpers]: llama-server / LM Studio, then Ollama, AI agents last).
 List<NarratorAiHelper> readyNarratorHelpers(
   Iterable<NarratorAiHelper> helpers,
-) => [
+) => orderNarratorHelpers([
   for (final h in helpers)
     if (h.ready) h,
-];
+]);
 
-/// Returns the ids of all ready helpers in discovery order.
+/// Returns the ids of all ready helpers in Automatic's order.
 List<String> readyNarratorHelperIds(Iterable<NarratorAiHelper> helpers) => [
-  for (final h in helpers)
-    if (h.ready) h.id,
+  for (final h in readyNarratorHelpers(helpers)) h.id,
 ];
 
 /// Reads the shared Maprisma default AI helper from
@@ -250,34 +278,37 @@ String normalizeAiHelperSetting(Object? raw) {
 
 /// Resolves the active ready [NarratorAiHelper] using:
 /// 1. Explicit app-level [appHelper]: if set (non-empty and not `'auto'`/`'shared'`),
-///    returns that exact ready helper or `null` if unavailable (never silently falls
-///    back to a cloud agent when the user explicitly selected a local LLM).
-/// 2. Shared Maprisma default [sharedHelper] (from `~/.config/maprisma-ai/settings.json`).
-/// 3. The first ready local server (Narrator's own owner-checked loopback LLM), else
-///    the first ready helper: a local model wins Automatic over a signed-in cloud agent.
-/// Returns `null` when no helper is ready.
+///    returns that exact ready helper or `null` if unavailable (never another helper).
+/// 2. Shared Maprisma default [sharedHelper] (from `~/.config/maprisma-ai/settings.json`):
+///    likewise that exact ready helper or `null`, never a replacement.
+/// 3. Automatic: the first ready helper in [orderNarratorHelpers]' order, i.e. a llama-server
+///    or LM Studio model, else an Ollama model, else the first signed-in AI agent.
+/// Returns `null` when no helper is ready. The list, the shown helper and the helper a
+/// question goes to all come from here, so they always agree.
 NarratorAiHelper? resolveNarratorAiHelper({
   Object? appHelper,
   Object? sharedHelper,
   required List<NarratorAiHelper> helpers,
 }) {
   final ready = readyNarratorHelpers(helpers);
-  if (ready.isEmpty) return null;
 
-  final app = normalizeAiHelperSetting(appHelper);
-  if (app.isNotEmpty) {
+  final chosen = narratorChosenHelperId(
+    appHelper: appHelper,
+    sharedHelper: sharedHelper,
+  );
+  if (chosen.isNotEmpty) {
     for (final h in ready) {
-      if (h.id == app) return h;
+      if (h.id == chosen) return h;
     }
     return null;
   }
 
-  final shared = normalizeAiHelperSetting(sharedHelper);
-  if (shared.isNotEmpty) {
-    for (final h in ready) {
-      if (h.id == shared) return h;
-    }
-  }
+  return ready.isEmpty ? null : ready.first;
+}
 
-  return ready.firstWhere((h) => h.local, orElse: () => ready.first);
+/// The helper id chosen in Narrator ([appHelper]) or else in the shared Maprisma
+/// settings ([sharedHelper]); `''` = Automatic.
+String narratorChosenHelperId({Object? appHelper, Object? sharedHelper}) {
+  final app = normalizeAiHelperSetting(appHelper);
+  return app.isNotEmpty ? app : normalizeAiHelperSetting(sharedHelper);
 }

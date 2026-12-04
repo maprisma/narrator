@@ -21,9 +21,21 @@ import 'widgets.dart';
 
 const servers = [
   ('llama.cpp', 'http://127.0.0.1:8080/v1'),
-  ('Ollama', 'http://127.0.0.1:11434/v1'),
   ('LM Studio', 'http://127.0.0.1:1234/v1'),
+  ('Ollama', 'http://127.0.0.1:11434/v1'),
 ];
+
+/// Whether the translation server at [endpoint] is Ollama: a detected Ollama server, or
+/// Ollama's port 11434 on this PC. Ollama can forward a text to a cloud model.
+bool isOllamaEndpoint(String endpoint, Iterable<DetectedLocalLlmServer> detected) {
+  final url = endpoint.trim();
+  if (url.isEmpty) return false;
+  if (detected.any((s) => s.name == 'Ollama' && s.endpoint == url)) return true;
+  final uri = Uri.tryParse(url);
+  return uri != null &&
+      uri.port == 11434 &&
+      const {'127.0.0.1', 'localhost', '::1', '[::1]'}.contains(uri.host);
+}
 
 const _kokoroMultilingualCodes = ['en', 'es', 'fr', 'it', 'ja', 'pt', 'hi', 'zh'];
 
@@ -1327,7 +1339,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       Expanded(
                         child: Text(
-                          tr('Detected local servers'),
+                          tr('Detected model servers'),
                           style: theme.textTheme.bodyMedium,
                         ),
                       ),
@@ -1424,6 +1436,27 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Text(tr('Apply')),
               ),
             ],
+          ),
+        // Ollama can forward the text to a cloud model: never promised to stay here.
+        if (server &&
+            isOllamaEndpoint(
+              '${settings['translator_endpoint'] ?? ''}',
+              _detectedLocalServers,
+            ))
+          Padding(
+            key: const ValueKey('translator-ollama-note'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.xs,
+            ),
+            child: Text(
+              tr(
+                'Ollama can forward the text to a cloud model, so Maprisma Narrator does not promise that it stays on this PC.',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         if (server && models.isNotEmpty)
           PrefRow(

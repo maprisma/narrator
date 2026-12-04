@@ -133,7 +133,7 @@ void main() {
         'Update',
         'Translation',
         'Translator',
-        'Detected local servers',
+        'Detected model servers',
         'Test translation',
         'Advanced voice engines',
         'Corners',
@@ -279,6 +279,13 @@ void main() {
             local: true,
             verified: true,
           ),
+          NarratorAiHelper(
+            id: 'ollama:qwen3:8b',
+            name: 'Ollama · qwen3:8b',
+            installed: true,
+            ready: true,
+            verified: true,
+          ),
         ],
       );
 
@@ -335,6 +342,31 @@ void main() {
       expect(
         find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
         findsNothing,
+      );
+
+      // Ollama is never "local": the notice says it may forward the question to a cloud model.
+      saveAiSettings(helper: 'ollama:qwen3:8b');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('narrator-ask-ai-token-hint')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('narrator-ask-ai-token-hint-text')),
+            )
+            .data,
+        startsWith('Ollama can forward a question to a cloud model'),
+      );
+      expect(find.text('Ollama · qwen3:8b · Local'), findsNothing);
+
+      // A chosen helper that is not ready is reported, never replaced.
+      saveAiSettings(helper: 'codex');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('narrator-ask-ai-helper-missing')),
+        findsOneWidget,
       );
 
       await tester.pumpWidget(const SizedBox());
@@ -521,6 +553,22 @@ void main() {
         isTrue,
       );
       expect(bridge.sent.last, {'command': 'translator-models'});
+
+      // A saved Ollama endpoint is never promised to keep the text on this PC.
+      expect(
+        find.byKey(const ValueKey('translator-ollama-note')),
+        findsNothing,
+      );
+      bridge.state['settings'] = {
+        ...bridge.state['settings'] as Map<String, dynamic>,
+        'translator_endpoint': 'http://127.0.0.1:11434/v1',
+      };
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('translator-ollama-note')),
+        findsOneWidget,
+      );
 
       // Enter custom HTTPS endpoint + Apply.
       final endpointField = find.descendant(
