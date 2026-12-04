@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'reader'))
 import languages  # noqa: E402  (stdlib only, shared with the reader runtime)
+import runtime_receipt  # noqa: E402
 DATA = Path.home() / '.local/share/kindle-reader'
 UNIT = Path.home() / '.config/systemd/user/ocrvox.service'
 PROGRESS = DATA / 'setup-progress.json'
@@ -25,6 +26,10 @@ PACKAGES = {'magick': 'imagemagick', 'tesseract': 'tesseract', 'mpv': 'mpv',
             'pactl': 'libpulse', 'notify-send': 'libnotify', 'busctl': 'systemd',
             'grim': 'grim', 'slurp': 'slurp', 'wtype': 'wtype'}
 MODULES = ('PySide6', 'kokoro_onnx', 'numpy', 'soundfile', 'onnxruntime')
+# Nothing starts the runtime's Python before its receipt is checked (reader/runtime_receipt.py):
+# the launcher and the service run this check with the system Python first and stop when it fails.
+CHECK = (runtime_receipt.SYSTEM_PYTHON + ' -I %h/.local/share/kindle-reader/app/runtime_receipt.py check '
+         '%h/.local/share/kindle-reader/venv base')
 child = None
 phase = ''
 
@@ -41,9 +46,14 @@ def missing_packages(language):
     return list(dict.fromkeys(result))
 
 
+def runtime_verified():
+    """The runtime has a current receipt for this app's requirements (nothing of it runs)."""
+    return runtime_receipt.verified(DATA / 'venv', 'base') and (DATA / 'venv/bin/python').is_file()
+
+
 def runtime_ready():
     python = DATA / 'venv/bin/python'
-    if not python.is_file():
+    if not runtime_verified():
         return False
     code = 'import importlib.util; import sys; sys.exit(not all(importlib.util.find_spec(m) for m in ' + repr(MODULES) + '))'
     try:
@@ -143,7 +153,12 @@ def install_launcher(backup):
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
             shutil.copy2(path, backup / path.name)
-    launcher.write_text('#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader (Maprisma Narrator)\nexec ' +
+    # The runtime starts only with a current receipt; otherwise setup has to repair it.
+    launcher.write_text('#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader (Maprisma Narrator)\n' +
+                        'if ! ' + runtime_receipt.SYSTEM_PYTHON + ' -I ' + shlex.quote(str(DATA / 'app/runtime_receipt.py')) +
+                        ' check ' + shlex.quote(str(DATA / 'venv')) + ' base; then\n' +
+                        '  notify-send -a "Maprisma Narrator" "Maprisma Narrator" ' +
+                        shlex.quote(tr(runtime_receipt.NEEDS_SETUP)) + ' 2>/dev/null\n  exit 1\nfi\nexec ' +
                         shlex.quote(str(DATA / 'venv/bin/python')) + ' ' +
                         shlex.quote(str(DATA / 'app/reader.py')) + ' "$@"\n')
     launcher.chmod(0o755)
@@ -187,10 +202,12 @@ def install(language, backend_only=False, engine=None, ocr_language=None, transl
             run(['pkexec', 'pacman', '-S', '--needed', '--noconfirm', *packages])
         report(tr('Preparing private Python runtime…'), 'runtime')
         python = DATA / 'venv/bin/python'
-        if not python.exists():
-            run([sys.executable, '-m', 'venv', DATA / 'venv'])
         if not runtime_ready():
-            run([python, '-m', 'pip', 'install', '-r', ROOT / 'requirements.txt'], stream=True)
+            # A runtime without a current receipt never runs (not even its pip): it is made
+            # again from the system Python. The reader runs from it: stop it first.
+            run(['systemctl', '--user', 'stop', 'ocrvox.service']) if existing else None
+            runtime_receipt.rebuild(DATA / 'venv', 'base', lambda argv: run(argv, stream=True),
+                                    getattr(sys, '_base_executable', sys.executable), DATA / 'backups')
         backup = DATA / 'backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         backup.mkdir(parents=True)
         report(tr('Updating reader runtime (existing files backed up)…'), 'runtime')
@@ -199,7 +216,7 @@ def install(language, backend_only=False, engine=None, ocr_language=None, transl
         app = DATA / 'app'
         app.mkdir(exist_ok=True)
         for source in (ROOT / 'reader').iterdir():
-            if source.suffix not in ('.py', '.qml') or source.name.startswith('test_'):
+            if not (source.suffix in ('.py', '.qml') or (source.name.startswith('requirements-') and source.suffix == '.txt')) or source.name.startswith('test_'):
                 continue
             target = app / source.name
             if target.exists():
@@ -219,6 +236,7 @@ PartOf=graphical-session.target
 After=graphical-session.target
 [Service]
 Type=simple
+ExecCondition=''' + CHECK + '''
 ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
 Restart=on-failure
 RestartSec=3
@@ -238,6 +256,9 @@ UMask=0077
                     if line.startswith('Environment=QWEN_TTS_MODEL_DIR=')][-1:]
         override_text = '''# Managed by ubruckhaus.simple-reader (Maprisma Narrator)
 [Service]
+# The runtime starts only with a current receipt (otherwise the start is skipped).
+ExecCondition=
+ExecCondition=''' + CHECK + '''
 ExecStart=
 ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
 Environment=OCRVOX_BAR_WIDGET=1

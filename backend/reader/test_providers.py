@@ -219,7 +219,7 @@ class ProviderTests(unittest.TestCase):
                     with wave.open(str(out), 'wb') as audio:
                         audio.setnchannels(1); audio.setsampwidth(2); audio.setframerate(22050)
                         audio.writeframes(b'\x00\x00' * 100)
-            with patch('install_piper.download_asset') as download:
+            with patch('install_piper.download_asset') as download, patch('runtime_receipt.rebuild'):
                 result = install_piper.install(data, 'de', fake_run, lambda *_: None, voice_id='de_kerstin')
             self.assertEqual(result['piper_model'], settings['piper_model'])
             downloaded_names = [call.args[0] for call in download.call_args_list]

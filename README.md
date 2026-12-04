@@ -48,7 +48,20 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
     `pkexec pacman -S --needed --noconfirm …` (polkit asks for your password; elsewhere it lists the
     packages for you to install),
   - makes a private Python runtime in `~/.local/share/kindle-reader` (`venv/`, the reader in `app/`,
-    replaced files backed up in `backups/`) and a voice for your language,
+    replaced files backed up in `backups/`) and a voice for your language. After a successful install
+    each runtime (`venv/`, `piper-runtime/`) gets a receipt (`.verified-<name>`, mode 0600) with the
+    SHA256 of the requirements it was installed from (`backend/reader/requirements-*.txt`) and the
+    identity (inode) of its folder. Nothing starts a runtime's Python before that receipt is checked
+    with the system Python: read without following links, owned by you and writable by no one else,
+    matching the current requirements and this runtime folder. The `simple-reader` and
+    `kindle-kokoro-tts` launchers run `/usr/bin/python3 -I runtime_receipt.py check …` first and stop
+    (with a notification); `ocrvox.service` has the same check as `ExecCondition=`, so it is skipped
+    instead of started; the bridge starts the service only after the same check and otherwise shows
+    **Reader did not become ready. Run setup to repair it.**; the reader uses the Piper runtime only
+    with its own receipt. A runtime without a current receipt is never run or upgraded in place, not
+    even its `pip`: setup moves it aside, makes it again with the system Python's `venv` module and
+    deletes the old one (or puts it back if the install fails). Runtimes from 1.4.2 and earlier have
+    no receipt, so the first setup after updating makes them again once,
   - writes and runs the user service `~/.config/systemd/user/ocrvox.service` with the drop-in
     `ocrvox.service.d/read-aloud-runtime.conf` (`systemctl --user daemon-reload`, `stop`/`start`;
     an `ocrvox.service` it did not write is left alone and setup stops),

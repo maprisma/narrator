@@ -7,6 +7,7 @@ import tempfile
 import wave
 from pathlib import Path
 from install_kokoro import atomic_write, download_asset
+import runtime_receipt
 from languages import PIPER, PIPER_EXTRA, PIPER_REVISION, piper_voice_spec, sample
 
 BASE = 'https://huggingface.co/rhasspy/piper-voices/resolve/' + PIPER_REVISION + '/'
@@ -26,9 +27,10 @@ def install(data, language, run, report, voice_id=None):
     runtime = data / 'piper-runtime'
     python = runtime / 'bin/python'
     report('Preparing separate Piper runtime…', 'runtime')
-    if not python.exists():
-        run([sys.executable, '-m', 'venv', runtime])
-    run([python, '-m', 'pip', 'install', '--only-binary=:all:', 'piper-tts==1.8.0'], stream=True)
+    # Runs only with a current receipt; otherwise made again from the system Python.
+    if not (python.exists() and runtime_receipt.verified(runtime, 'piper')):
+        runtime_receipt.rebuild(runtime, 'piper', lambda argv: run(argv, stream=True),
+                                getattr(sys, '_base_executable', sys.executable), data / 'backups')
     prefix, name, model_digest, config_digest, size = piper_voice_spec(language, voice_id)
     report(f'Downloading Piper voice (about {size} MB)…', 'voice')
     download_asset(name, BASE + prefix, model_digest, folder, report)
@@ -63,6 +65,6 @@ if __name__ == '__main__':
     try:
         result = install(Path(args.data), args.language, _run, _report, voice_id=args.voice)
         print(json.dumps(result))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f'Piper installation failed: {error}', file=sys.stderr)
         sys.exit(1)

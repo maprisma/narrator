@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import setup_backend as setup
 import bridge
 
@@ -185,7 +185,8 @@ class SetupTests(unittest.TestCase):
             kill.assert_not_called()
 
     def test_startup_waits_for_connect_not_stale_socket_file(self):
-        with patch('bridge.socket.socket') as socket, patch('bridge.subprocess.run') as start, patch('bridge.time.sleep'):
+        with patch('bridge.socket.socket') as socket, patch('bridge.subprocess.run') as start, patch('bridge.time.sleep'), \
+             patch.object(bridge, 'runtime_verified', return_value=True):
             client = socket.return_value.__enter__.return_value
             client.connect.side_effect = [ConnectionRefusedError(), None]
             client.recv.return_value = b'{"enabled":false}\n'
@@ -214,6 +215,222 @@ class SetupTests(unittest.TestCase):
             for command in ('toggle', 'on', 'off'):
                 self.assertIn('Exec=simple-reader ' + command, text)
             self.assertIn('Name=Maprisma Narrator', text)
+
+
+def fake_runtime(base):
+    """A temp HOME layout: data/venv with a fake python that records each start in ran.txt,
+    data/app with runtime_receipt.py and requirements-base.txt as setup copies them."""
+    import shutil
+    reader = Path(setup.__file__).resolve().parent / 'reader'
+    data = base / 'data'; (data / 'venv/bin').mkdir(parents=True); (data / 'app').mkdir(parents=True)
+    for name in ('runtime_receipt.py', 'requirements-base.txt'):
+        shutil.copy2(reader / name, data / 'app' / name)
+    python = data / 'venv/bin/python'
+    python.write_text('#!/bin/sh\necho "$@" >> ' + str(base / 'ran.txt') + '\n')
+    python.chmod(0o700)
+    return data
+
+
+def complete_with_app_copy(data, name='base', prefix=None):
+    """Writes a receipt with the installed copy of runtime_receipt (data/app), as setup leaves it."""
+    import subprocess, sys
+    subprocess.run([sys.executable, '-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import runtime_receipt; '
+                    'runtime_receipt.complete(sys.argv[2], sys.argv[3])', str(data / 'app'), str(prefix or data / 'venv'), name],
+                   check=True)
+
+
+class ReceiptTests(unittest.TestCase):
+    """The private runtime's Python runs only after its receipt is checked."""
+
+    def test_receipt_matches_requirements_and_runtime_and_is_read_without_links(self):
+        import runtime_receipt as receipt, os, shutil
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder); prefix = base / 'venv'; prefix.mkdir()
+            self.assertFalse(receipt.verified(prefix, 'base'))                       # missing
+            receipt.complete(prefix, 'base')
+            self.assertTrue(receipt.verified(prefix, 'base'))                        # valid
+            self.assertEqual(receipt.marker(prefix, 'base').stat().st_mode & 0o777, 0o600)
+            with patch.object(receipt, 'digest', return_value='0' * 64):
+                self.assertFalse(receipt.verified(prefix, 'base'))                   # stale
+            other = base / 'other'; shutil.copytree(prefix, other)
+            self.assertFalse(receipt.verified(other, 'base'))                        # another runtime
+            moved = base / 'receipt'; os.rename(receipt.marker(prefix, 'base'), moved)
+            receipt.marker(prefix, 'base').symlink_to(moved)
+            self.assertFalse(receipt.verified(prefix, 'base'))                       # linked receipt
+            receipt.marker(prefix, 'base').unlink(); os.rename(moved, receipt.marker(prefix, 'base'))
+            (base / 'link').symlink_to(prefix)
+            self.assertFalse(receipt.verified(base / 'link', 'base'))                # linked runtime
+            receipt.marker(prefix, 'base').chmod(0o622)
+            self.assertFalse(receipt.verified(prefix, 'base'))                       # writable by others
+            receipt.marker(prefix, 'base').chmod(0o600)
+            self.assertTrue(receipt.verified(prefix, 'base'))
+
+    def test_unverified_runtime_is_made_again_never_run(self):
+        import runtime_receipt as receipt, sys
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder); prefix = base / 'venv'; backups = base / 'backups'
+            (prefix / 'bin').mkdir(parents=True); (prefix / 'old.txt').write_text('old')
+            calls = []
+            def run(argv):
+                calls.append(argv)
+                if argv[1:3] == ['-m', 'venv']:
+                    Path(argv[3], 'bin').mkdir(parents=True)
+            receipt.rebuild(prefix, 'base', run, sys.executable, backups)
+            self.assertEqual(calls[0], [str(Path(sys.executable).resolve()), '-m', 'venv', str(prefix)])
+            self.assertEqual(calls[1][:5], [str(prefix / 'bin/python'), '-m', 'pip', 'install', '-r'])
+            self.assertFalse((prefix / 'old.txt').exists())
+            self.assertTrue(receipt.verified(prefix, 'base'))
+            # A failed rebuild puts the previous runtime back, still without a receipt.
+            (prefix / 'keep.txt').write_text('previous'); receipt.marker(prefix, 'base').unlink()
+            def fail(argv):
+                run(argv)
+                if argv[1:3] == ['-m', 'pip']:
+                    raise RuntimeError('pip failed')
+            with self.assertRaises(RuntimeError):
+                receipt.rebuild(prefix, 'base', fail, sys.executable, backups)
+            self.assertEqual((prefix / 'keep.txt').read_text(), 'previous')
+            self.assertFalse(receipt.verified(prefix, 'base'))
+
+    def test_setup_rebuilds_a_runtime_without_receipt_and_keeps_a_verified_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder); data = fake_runtime(base); source = base / 'source'
+            (source / 'reader').mkdir(parents=True)
+            common = dict(DATA=data, UNIT=base / 'ocrvox.service', ROOT=source)
+            with patch.multiple(setup, **common), patch.object(setup, 'missing_packages', return_value=[]), \
+                 patch.object(setup, 'report'), patch.object(setup, 'install_launcher'), patch.object(setup, 'run') as run, \
+                 patch('runtime_receipt.rebuild') as rebuild:
+                setup.install('de', backend_only=True)
+                rebuild.assert_called_once()                                         # missing: made again
+                self.assertFalse((base / 'ran.txt').exists())                        # the old one never ran
+                self.assertFalse(any('pip' in map(str, c.args[0]) for c in run.call_args_list))
+                rebuild.reset_mock()
+                complete_with_app_copy(data)
+                with patch.object(setup, 'runtime_ready', return_value=True):
+                    setup.install('de', backend_only=True)
+                rebuild.assert_not_called()
+
+    def test_check_command_exit_codes(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            data = fake_runtime(Path(folder))
+            check = ['/usr/bin/python3', '-I', str(data / 'app/runtime_receipt.py'), 'check', str(data / 'venv'), 'base']
+            self.assertEqual(subprocess.run(check, capture_output=True).returncode, 1)          # missing
+            complete_with_app_copy(data)
+            self.assertEqual(subprocess.run(check, capture_output=True).returncode, 0)          # valid
+            with (data / 'app/requirements-base.txt').open('a') as lock:
+                lock.write('# changed\n')
+            self.assertEqual(subprocess.run(check, capture_output=True).returncode, 1)          # stale
+            self.assertEqual(subprocess.run(check[:-1] + ['../base'], capture_output=True).returncode, 2)
+
+    def test_desktop_launcher_runs_the_runtime_only_with_a_current_receipt(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data = fake_runtime(home)
+            tools = home / 'tools'; tools.mkdir()
+            notify = tools / 'notify-send'   # records the notification instead of showing one
+            notify.write_text('#!/bin/sh\necho "$@" >> ' + str(home / 'notified.txt') + '\n'); notify.chmod(0o700)
+            backup = home / 'backup'; backup.mkdir()
+            with patch('setup_backend.Path.home', return_value=home), patch.object(setup, 'DATA', data):
+                setup.install_launcher(backup)
+            launcher = home / '.local/bin/simple-reader'
+            def start():
+                return subprocess.run(['/usr/bin/bash', str(launcher), 'toggle'], env={'PATH': str(tools), 'HOME': str(home)},
+                                      capture_output=True).returncode
+            self.assertEqual(start(), 1)                                             # missing
+            self.assertFalse((home / 'ran.txt').exists())
+            self.assertIn('Maprisma Narrator', (home / 'notified.txt').read_text())
+            complete_with_app_copy(data)
+            self.assertEqual(start(), 0)                                             # valid
+            self.assertIn('reader.py toggle', (home / 'ran.txt').read_text())
+            (home / 'ran.txt').unlink()
+            with (data / 'app/requirements-base.txt').open('a') as lock:
+                lock.write('# changed\n')
+            self.assertEqual(start(), 1)                                             # stale
+            self.assertFalse((home / 'ran.txt').exists())
+
+    def test_kokoro_launcher_runs_the_runtime_only_with_a_current_receipt(self):
+        import importlib, subprocess
+        install_kokoro = importlib.import_module('install_kokoro')
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data = fake_runtime(home)
+            source = data / 'app/install_kokoro.py'; source.write_text('')
+            with patch.object(install_kokoro, '__file__', str(source)), patch('install_kokoro.Path.home', return_value=home), \
+                 patch.object(install_kokoro.sys, 'prefix', str(data / 'venv')), \
+                 patch.object(install_kokoro.sys, 'executable', str(data / 'venv/bin/python')):
+                install_kokoro.write_launcher()
+            launcher = home / '.local/bin/kindle-kokoro-tts'
+            def start():
+                return subprocess.run(['/usr/bin/bash', str(launcher), '-m', 'x'], env={'PATH': '/nonexistent'},
+                                      capture_output=True).returncode
+            self.assertEqual(start(), 1)                                             # missing
+            self.assertFalse((home / 'ran.txt').exists())
+            complete_with_app_copy(data)
+            self.assertEqual(start(), 0)                                             # valid
+            self.assertIn('kokoro_tts.py -m x', (home / 'ran.txt').read_text())
+
+    def test_piper_runtime_is_made_again_without_a_receipt(self):
+        import importlib
+        install_piper = importlib.import_module('install_piper')
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder); (data / 'piper-runtime/bin').mkdir(parents=True); (data / 'piper-runtime/bin/python').write_text('')
+            with patch('runtime_receipt.rebuild', side_effect=RuntimeError('stop here')) as rebuild:
+                with self.assertRaisesRegex(RuntimeError, 'stop here'):
+                    install_piper.install(data, 'nl', Mock(), Mock())
+            rebuild.assert_called_once()
+            self.assertEqual(rebuild.call_args.args[1], 'piper')
+
+    def test_service_condition_checks_the_receipt_before_the_runtime(self):
+        import shlex, subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder); source = base / 'source'
+            (source / 'reader').mkdir(parents=True); (source / 'reader/reader.py').write_text('x')
+            (source / 'reader/requirements-base.txt').write_text('locked')
+            unit = base / 'ocrvox.service'
+            with patch.object(setup, 'DATA', base / 'data'), patch.object(setup, 'UNIT', unit), patch.object(setup, 'ROOT', source), \
+                 patch.object(setup, 'missing_packages', return_value=[]), patch.object(setup, 'runtime_ready', return_value=True), \
+                 patch.object(setup, 'report'), patch.object(setup, 'install_launcher'), patch.object(setup, 'run'):
+                setup.install('de', backend_only=True)
+            self.assertEqual((base / 'data/app/requirements-base.txt').read_text(), 'locked')   # the check finds it
+            override = (base / 'ocrvox.service.d/read-aloud-runtime.conf').read_text()
+            for text in (unit.read_text(), override):
+                self.assertIn('ExecCondition=' + setup.CHECK + '\n', text)
+                self.assertLess(text.index('ExecCondition=/'), text.index('ExecStart=%h'))
+            self.assertIn('ExecCondition=\nExecCondition=/', override)
+            home = base / 'home'; data = fake_runtime(home)
+            (home / '.local/share').mkdir(parents=True); (home / '.local/share/kindle-reader').symlink_to(data)
+            command = shlex.split(setup.CHECK.replace('%h', str(home)))
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+            complete_with_app_copy(data)
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
+    def test_bridge_starts_the_service_only_with_a_current_receipt(self):
+        import runtime_receipt as receipt
+        with tempfile.TemporaryDirectory() as folder:
+            data = fake_runtime(Path(folder))
+            with patch.object(setup, 'DATA', data), patch('bridge.socket.socket') as socket, \
+                 patch('bridge.subprocess.run') as start, patch('bridge.time.sleep'):
+                client = socket.return_value.__enter__.return_value
+                client.connect.side_effect = ConnectionRefusedError()
+                with self.assertRaises(ValueError):                                  # missing
+                    bridge.request({'command': 'on'})
+                start.assert_not_called()
+                with patch.object(bridge, 'setup_state', return_value={'busy': False}), \
+                     patch.object(bridge, 'readiness', return_value={'backend_ready': False, 'missing_packages': []}), \
+                     patch('bridge.Path.exists', return_value=True):
+                    state = bridge.request({'command': 'status'})
+                self.assertFalse(state['enabled'])
+                start.assert_not_called()
+                receipt.complete(data / 'venv', 'base')                              # valid
+                client.connect.side_effect = [ConnectionRefusedError(), None]
+                client.recv.return_value = b'{"enabled":true}\n'
+                self.assertTrue(bridge.socket_request({'command': 'on'})['enabled'])
+                start.assert_called_once()
+                start.reset_mock()
+                with patch.object(receipt, 'digest', return_value='0' * 64):         # stale
+                    client.connect.side_effect = ConnectionRefusedError()
+                    with self.assertRaises(ValueError):
+                        bridge.socket_request({'command': 'on'})
+                start.assert_not_called()
 
 
 class ClipboardTests(unittest.TestCase):

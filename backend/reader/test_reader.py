@@ -819,6 +819,8 @@ class KindleAndDesktopTests(unittest.TestCase):
             (data / 'kokoro/voices').mkdir(parents=True)
             custom_npz = data / 'kokoro/voices/my_narrator.npz'
             custom_npz.write_bytes(b'npz-data')
+            (data / 'piper-runtime').mkdir()
+            reader.runtime_receipt.complete(data / 'piper-runtime', 'piper')   # a verified Piper runtime
             with patch.object(reader.languages, 'PIPER_EXTRA', extra, create=True), \
                  patch.object(reader, 'DATA', data), \
                  patch('reader.engine_ready', side_effect=lambda s, e: e == 'piper' and 'de_DE-kerstin-low.onnx' in str(s.get('piper_model', ''))):
