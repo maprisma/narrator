@@ -6,6 +6,7 @@ import 'package:maprisma_narrator/ai_settings.dart';
 import 'package:maprisma_narrator/ask_ai.dart';
 import 'package:maprisma_narrator/bridge.dart';
 import 'package:maprisma_narrator/main.dart';
+import 'package:maprisma_narrator/widgets.dart';
 
 class FakeBridge extends Bridge {
   FakeBridge(this.state) : super(script: '/dev/null');
@@ -158,6 +159,36 @@ void main() {
         expect(find.text(text), findsWidgets, reason: text);
       }
 
+      // Find models / Test / Use: the typed address is named next to them, with the note,
+      // also before a speech server is in use.
+      expect(
+        find.byKey(const ValueKey('speech-server-destination-note')),
+        findsNothing,
+      );
+      await tester.enterText(
+        find.descendant(
+          of: find.widgetWithText(
+            EntryPrefRow,
+            'Server address (https://…/v1, or http://localhost)',
+          ),
+          matching: find.byType(TextField),
+        ),
+        'http://127.0.0.1:8880/v1',
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('speech-server-typed-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        'Find models, Test and Use send text to 127.0.0.1:8880. The server there may pass it on '
+        'to other services (for example a cloud model); Maprisma Narrator cannot check this.',
+      );
+
       await tester.tap(find.text('Install voice'));
       await tester.pump();
       expect(bridge.sent.last, {'command': 'install-kokoro'});
@@ -169,6 +200,50 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('a speech server in use is named in the Voice row and its group', (tester) async {
+    tester.view.physicalSize = const Size(720, 4200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final bridge = FakeBridge({
+      'status': 'Ready',
+      'enabled': false,
+      'backend_ready': true,
+      'setup_busy': false,
+      'checks': [
+        {'ok': true},
+      ],
+      'languages': [
+        {'value': 'en', 'label': 'English'},
+      ],
+      'settings': {
+        'language': 'en',
+        'speed': 1.0,
+        'provider': 'Online',
+        'online_endpoint': 'https://speech.example.org/v1',
+        'online_model': 'tts-1',
+        'online_voice': 'alloy',
+      },
+    });
+    await tester.pumpWidget(
+      SettingsApp(bridge: bridge, askRunner: FakeNarratorAskRunner(helpers: const [])),
+    );
+    await tester.pumpAndSettle();
+    const note =
+        'Text being read goes to speech.example.org:443. The server there may pass it on to other '
+        'services (for example a cloud model); Maprisma Narrator cannot check this.';
+    expect(find.textContaining(note), findsWidgets);
+    if (find.byKey(const ValueKey('advanced-engines-toggle')).evaluate().isNotEmpty &&
+        find.byKey(const ValueKey('speech-server-destination-note')).evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('advanced-engines-toggle')));
+      await tester.pumpAndSettle();
+    }
+    expect(
+      find.byKey(const ValueKey('speech-server-destination-note')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'status group offers Start, Pause, Stop, Prev/Next page, Read again and Read active window',

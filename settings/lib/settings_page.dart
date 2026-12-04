@@ -925,10 +925,10 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         PrefRow(
           title: tr('Voice'),
+          // With a speech server in use, Test sends to it: named here with the note.
           subtitle: online
-              ? tr(
-                  'A speech server is in use; choosing a voice here switches back',
-                )
+              ? '${tr('A speech server is in use; choosing a voice here switches back')}\n'
+                    '${serverNote('Text being read goes to {0}.', '${settings['online_endpoint'] ?? ''}')}'
               : voices.isNotEmpty
               ? ''
               : tr('No voice is installed for this language yet'),
@@ -1850,6 +1850,25 @@ class _SettingsPageState extends State<SettingsPage> {
           enabled: ready,
           onChanged: (value) => setState(() => _remember = value),
         ),
+        // Find models, Test and Use send to the typed address: always named next to them,
+        // whether or not a speech server is in use yet.
+        if (_endpoint.text.trim().isNotEmpty)
+          Padding(
+            key: const ValueKey('speech-server-typed-note'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.xs,
+            ),
+            child: Text(
+              serverNote(
+                'Find models, Test and Use send text to {0}.',
+                _endpoint.text,
+              ),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         PrefRow(
           title: tr('Test the voice, then use the server'),
           subtitle: truthy(state['models_loading'])

@@ -111,8 +111,12 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
   voice and audio output, voices for other languages, Qwen3-TTS voice cloning, OpenAI-compatible
   speech servers, and translation (server and model, or the offline NLLB-200 translator, with a test).
   While a speech or translation server is in use, its group names its address ("Text being read goes
-  to …", "Text to translate goes to …") with the note that the server may pass the text on to other
-  services (for example a cloud model) and Narrator cannot check this.
+  to …", "Text to translate goes to …"; with a speech server also the Voice row, whose Test uses it)
+  with the note that the server may pass the text on to other services (for example a cloud model)
+  and Narrator cannot check this. The speech server group also names the typed address next to
+  **Find models**, **Test** and **Use**, before it is in use. A translation server is asked for its
+  models only when you click **Find models** / **Refresh**, whatever its address: turning translation
+  on (also through Ask AI) never sets up a server by itself.
 
 ## Ask AI
 

@@ -467,15 +467,6 @@ def kill_stray_players(proc='/proc'):
 _REACHABLE = {}
 
 
-def local_endpoint(endpoint):
-    """Whether an endpoint is a loopback (this machine's) server."""
-    import urllib.parse
-    try:
-        return bool(loopback_addresses(urllib.parse.urlsplit(str(endpoint)).hostname))
-    except ValueError:
-        return False
-
-
 def translator_reachable(endpoint):
     """Whether a local translation server of this user listens (cached 5 s). It is not
     connected to: the socket table shows the listener and its owner, so another user's
@@ -947,9 +938,8 @@ class Reader(QObject):
             if nllb_ready():
                 self.settings['translator'] = 'nllb'
                 self.save()
-            elif (local_endpoint(self.settings['translator_endpoint']) and translator_reachable(self.settings['translator_endpoint'])
-                  and not getattr(self, 'translator_models_loading', True)):  # remote servers only on a click
-                self.refresh_translator_models()  # picks the first model when it answers
+            # A translation server is asked for its models only on a click (Find models /
+            # Refresh), whatever its address: no server is wired up because it is on 127.0.0.1.
         if self.settings.get('provider', 'Local') != 'Local':
             return
         choices = available_voices(self.voice_language(), self.settings)

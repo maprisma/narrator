@@ -354,5 +354,6 @@
   "Voice advisor using your installed AI agents or model servers": "Conseiller vocal utilisant vos agents IA ou serveurs de modèles installés",
   "Uses an OpenAI-compatible LLM server": "Utilise un serveur LLM compatible OpenAI",
   "LLM server": "Serveur LLM",
-  "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un serveur compatible OpenAI avec /v1/audio/speech et sortie WAV. Il reçoit le texte lu et peut facturer la synthèse vocale."
+  "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un serveur compatible OpenAI avec /v1/audio/speech et sortie WAV. Il reçoit le texte lu et peut facturer la synthèse vocale.",
+  "Find models, Test and Use send text to {0}.": "Rechercher des modèles, Tester et Utiliser envoient du texte à {0}."
 }

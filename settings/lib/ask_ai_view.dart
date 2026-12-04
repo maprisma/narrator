@@ -550,7 +550,9 @@ class _HelperSelectorBar extends StatelessWidget {
   final ValueChanged<String> onSelectHelper;
   final VoidCallback onRefresh;
 
-  static String _helperLabel(NarratorAiHelper h) => h.name;
+  // A model server's address is part of its name in the list.
+  static String _helperLabel(NarratorAiHelper h) =>
+      h.address.isEmpty ? h.name : trf('{0} ({1})', [h.name, h.address]);
 
   @override
   Widget build(BuildContext context) {

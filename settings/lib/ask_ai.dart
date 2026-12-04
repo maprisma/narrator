@@ -1360,10 +1360,10 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     required _AskToken token,
   }) async {
     if (!isValidLocalChatModel(model)) {
-      throw NarratorAiError('Unknown local model.');
+      throw NarratorAiError('Unknown model.');
     }
     if (port <= 0 || port >= 65536) {
-      throw NarratorAiError('Invalid local LLM port.');
+      throw NarratorAiError('Invalid model server port.');
     }
     final isOllama = kind == 'ollama';
     final path = isOllama ? '/api/chat' : '/v1/chat/completions';

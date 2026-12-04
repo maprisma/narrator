@@ -354,5 +354,6 @@
   "Voice advisor using your installed AI agents or model servers": "Stemadviseur met je geïnstalleerde AI-agents of modelservers",
   "Uses an OpenAI-compatible LLM server": "Gebruikt een OpenAI-compatibele LLM-server",
   "LLM server": "LLM-server",
-  "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Een OpenAI-compatibele server met /v1/audio/speech en WAV-uitvoer. Hij ontvangt de voorgelezen tekst en kan kosten rekenen voor spraak."
+  "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Een OpenAI-compatibele server met /v1/audio/speech en WAV-uitvoer. Hij ontvangt de voorgelezen tekst en kan kosten rekenen voor spraak.",
+  "Find models, Test and Use send text to {0}.": "Modellen zoeken, Testen en Gebruiken sturen tekst naar {0}."
 }

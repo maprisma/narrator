@@ -151,17 +151,17 @@ class TranslationReadinessTests(unittest.TestCase):
         for value in [None, 42, '', 'not a url', 'http://example.org/v1']:
             self.assertFalse(reader.translator_reachable(value), value)
 
-    def test_remote_translation_server_models_only_on_click(self):
+    def test_translation_server_models_only_on_click_whatever_the_address(self):
+        # No server is contacted because its address is a loopback one: model lists only on a click.
         subject = SimpleNamespace(settings=dict(DEFAULTS, language='de', translate_to='en', translator='llm', translator_model='',
                                                 translator_endpoint='https://api.example.org/v1', provider='Online'),
                                   save=Mock(), translator_models_loading=False, refresh_translator_models=Mock())
         with patch('reader.nllb_ready', return_value=False), patch('reader.translator_reachable', return_value=True):
-            Reader.auto_configure(subject)
+            for endpoint in ('https://api.example.org/v1', 'http://127.0.0.1:8080/v1', 'http://localhost:11434/v1'):
+                subject.settings['translator_endpoint'] = endpoint
+                Reader.auto_configure(subject)
             subject.refresh_translator_models.assert_not_called()
-            subject.settings['translator_endpoint'] = 'http://127.0.0.1:8080/v1'
-            Reader.auto_configure(subject)
-            subject.refresh_translator_models.assert_called_once()
-
+        self.assertEqual(subject.settings['translator_model'], '')
 
 if __name__ == '__main__':
     unittest.main()
