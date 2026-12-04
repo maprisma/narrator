@@ -379,7 +379,7 @@ async fn main() -> zbus::Result<()> {
         Some(payload)=rx.recv()=>if let Some(args)=window_args(&payload){open_window(args);}else{let next=control::request(payload).await;if let Some(e)=next["error"].as_str(){eprintln!("[Maprisma Narrator] {e}");}else{update(&c,&state,&rev,next).await;}},
         _=timer.tick()=>{
         let current=bus.get_name_owner("org.kde.StatusNotifierWatcher".try_into().unwrap()).await.map(|s|s.to_string()).unwrap_or_default();
-        if current!=owner {owner.clear();if !current.is_empty(){if let Ok(p)=zbus::Proxy::new(&c,"org.kde.StatusNotifierWatcher","/StatusNotifierWatcher","org.kde.StatusNotifierWatcher").await {if p.call::<_,_,()>("RegisterStatusNotifierItem",&(c.unique_name().unwrap().as_str(),)).await.is_ok(){owner=current;}}}}
+        if current!=owner {owner.clear();if !current.is_empty(){if let Ok(p)=zbus::Proxy::new(&c,"org.kde.StatusNotifierWatcher","/StatusNotifierWatcher","org.kde.StatusNotifierWatcher").await {if p.call::<_,_,()>("RegisterStatusNotifierItem",&(NAME,)).await.is_ok(){owner=current;}}}}
         // Also refresh labels when the language file changes while the reader is off.
         let snapshot = state.value.lock().await.clone();
         update(&c, &state, &rev, snapshot).await;
