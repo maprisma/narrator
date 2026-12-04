@@ -369,6 +369,7 @@ async fn main() -> zbus::Result<()> {
         Err(zbus::Error::NameTaken) => return Ok(()),
         Err(e) => return Err(e),
     }
+    tokio::spawn(control::migrate());
     tokio::spawn(control::run_desktop_service());
     let bus = zbus::fdo::DBusProxy::new(&c).await?;
     let mut owner = String::new();
@@ -442,6 +443,17 @@ mod tests {
         assert!(svg.contains(r#"class="ColorScheme-Highlight""#) && !svg.contains("ColorScheme-Text"));
         let install = include_str!("../../install.sh");
         assert!(install.contains("CosmicMaprismaNarrator-active-symbolic"));
+    }
+
+    #[test]
+    fn startup_migration_runs_setup_backend_with_the_system_python() {
+        let (python, args) = control::migrate_command();
+        assert_eq!(python, std::path::PathBuf::from("/usr/bin/python3"));
+        assert_eq!(&args[..2], &["-I", "-B"]);
+        assert_eq!(std::path::Path::new(&args[2]), control::bridge_script().with_file_name("setup_backend.py"));
+        assert_eq!(args[3], "--migrate");
+        assert!(include_str!("main.rs").contains("tokio::spawn(control::migrate());"));
+        assert!(include_str!("../../applet/src/main.rs").contains("Task::perform(migrate(),"));
     }
 
     #[test]

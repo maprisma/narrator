@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from setup_backend import DATA, ROOT, app_sources, missing_packages, runtime_ready, runtime_verified, setup_state, setup_pid
+from setup_backend import DATA, ROOT, Busy, app_sources, migrate, missing_packages, runtime_ready, runtime_verified, setup_state, setup_pid
 import languages
 
 COMMANDS = {'status', 'on', 'off', 'toggle', 'read', 'reread', 'next-page', 'prev-page',
@@ -80,6 +80,10 @@ def read_clipboard():
 
 def socket_request(payload):
     endpoint = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'kindle-reader/control.sock'
+    # The reader is the private runtime: talked to (or started) only with a current receipt,
+    # also when one is already running (an earlier release may have started it unchecked).
+    if not runtime_verified():
+        raise ValueError(tr('Reader did not become ready. Run setup to repair it.'))
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(8)
         for attempt in range(50):
@@ -88,9 +92,6 @@ def socket_request(payload):
                 break
             except (FileNotFoundError, ConnectionRefusedError):
                 if attempt == 0:
-                    # The service runs the private runtime: only with a current receipt.
-                    if not runtime_verified():
-                        raise ValueError(tr('Reader did not become ready. Run setup to repair it.'))
                     subprocess.run(['systemctl', '--user', 'start', 'ocrvox.service'], check=True,
                                    timeout=10, stdout=subprocess.DEVNULL)
                 time.sleep(.1)
@@ -158,7 +159,20 @@ def request(payload):
     if command == 'install-piper':
         payload = {**payload, 'command': 'setup', 'engine': 'piper'}
         command = 'setup'
+    # Launchers and the service of earlier releases get the receipt check first; until that has
+    # worked, nothing here reaches or starts the reader.
+    try:
+        migrate()
+        locked = False
+    except Busy:
+        locked = True
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        raise ValueError(trf('Maprisma Narrator could not put its launchers under the runtime check: {0}', [error]))
     setup = setup_state()
+    # Setup or another migration holds the lock: only setup's own progress is answered (that
+    # answer never reaches the reader); everything else fails closed.
+    if locked and not setup.get('busy'):
+        raise ValueError(tr('Setup or an update is in progress. Try again in a moment.'))
     if command == 'setup':
         language = payload.get('language', languages.default_language())
         if not languages.valid(language):

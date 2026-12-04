@@ -346,5 +346,7 @@
   "Downloaded model pair is missing its default voice": "Het gedownloade modelpaar mist de standaardstem",
   "Piper generated an empty voice sample": "Piper heeft een leeg stemvoorbeeld gemaakt",
   "The reader did not answer in time. Try again.": "Het leesprogramma antwoordde niet op tijd. Probeer het opnieuw.",
-  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Verplaats Maprisma Narrator naar een map waarvan het pad alleen letters, cijfers en . _ + - / bevat"
+  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Verplaats Maprisma Narrator naar een map waarvan het pad alleen letters, cijfers en . _ + - / bevat",
+  "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator kon zijn starters niet onder de runtimecontrole brengen: {0}",
+  "Setup or an update is in progress. Try again in a moment.": "Installatie of update bezig. Probeer het zo opnieuw."
 }

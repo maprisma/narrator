@@ -78,6 +78,21 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
     `~/.local/share/applications/simple-reader.desktop`, and removes the old
     `~/.local/bin/kindle-kokoro-tts` of 1.4.2 and earlier (backed up; the reader speaks Kokoro through
     its own worker).
+- **Updating without setup.** Entry points written by earlier releases get the receipt check without
+  running setup: when the applet or the tray starts and before every request of the menu or the
+  settings, `/usr/bin/python3 -I -B <backend>/setup_backend.py --migrate` runs (standard library
+  only, under the setup lock, starts nothing). Only files carrying this app's marker change (read
+  without following links, the old ones backed up with mode 0600 in `backups/`): a managed
+  `~/.local/bin/simple-reader` (the command of the desktop entry, its actions and your shortcut
+  bindings) is rewritten with the check, the old unchecked `~/.local/bin/kindle-kokoro-tts` is
+  removed, and a managed `ocrvox.service` gets the current drop-in, whose `ExecCondition=` and
+  `ExecStart=` replace the unit's (`systemctl --user daemon-reload`). Whenever this app's drop-in
+  governs the service, a reader running without a current receipt is stopped. Files without the
+  marker (yours, or the Omarchy plugin's, which puts its own under its check) are left alone. Before
+  connecting to a reader that already runs, the bridge checks the receipt too and otherwise shows
+  **Reader did not become ready. Run setup to repair it.** Until the migration has worked the menu
+  and the settings start nothing; while setup or another migration holds the lock they show
+  **Setup or an update is in progress. Try again in a moment.** (setup's own progress still shows).
 - **Settings (`maprisma-narrator`)** apply at once: text language, speed, reading new pages,
   passage highlighting, PDF page only, Kindle toolbar crop, automatic page turning, reading area,
   voice and audio output, voices for other languages, Qwen3-TTS voice cloning, OpenAI-compatible

@@ -66,7 +66,9 @@
     "en, es, fr, it, ja, pt, hi, zh · 54 voices": "en, es, fr, it, ja, pt, hi, zh · 54 voices",
     "{0} ({1})": "{0} ({1})",
     "{0} · Local": "{0} · Local",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator could not put its launchers under the runtime check: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Setup or an update is in progress. Try again in a moment."
   },
   "de": {
     "Language": "Sprache",
@@ -416,7 +418,9 @@
     "Downloaded model pair is missing its default voice": "Dem heruntergeladenen Modellpaar fehlt die Standardstimme",
     "Piper generated an empty voice sample": "Piper hat eine leere Stimmprobe erzeugt",
     "The reader did not answer in time. Try again.": "Das Leseprogramm hat nicht rechtzeitig geantwortet. Erneut versuchen.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Maprisma Narrator in einen Ordner verschieben, dessen Pfad nur Buchstaben, Ziffern und . _ + - / enthält"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Maprisma Narrator in einen Ordner verschieben, dessen Pfad nur Buchstaben, Ziffern und . _ + - / enthält",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator konnte seine Starter nicht unter die Laufzeitprüfung stellen: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Einrichtung oder Aktualisierung läuft. Gleich erneut versuchen."
   },
   "fr": {
     "Language": "Langue",
@@ -766,7 +770,9 @@
     "Downloaded model pair is missing its default voice": "Il manque la voix par défaut à la paire de modèles téléchargée",
     "Piper generated an empty voice sample": "Piper a généré un échantillon de voix vide",
     "The reader did not answer in time. Try again.": "Le lecteur n’a pas répondu à temps. Réessayez.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Déplacez Maprisma Narrator dans un dossier dont le chemin ne contient que des lettres, des chiffres et . _ + - /"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Déplacez Maprisma Narrator dans un dossier dont le chemin ne contient que des lettres, des chiffres et . _ + - /",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator n’a pas pu placer ses lanceurs sous la vérification de l’environnement : {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Configuration ou mise à jour en cours. Réessayez dans un instant."
   },
   "es": {
     "Language": "Idioma",
@@ -1116,7 +1122,9 @@
     "Downloaded model pair is missing its default voice": "Al par de modelos descargado le falta su voz predeterminada",
     "Piper generated an empty voice sample": "Piper generó una muestra de voz vacía",
     "The reader did not answer in time. Try again.": "El lector no respondió a tiempo. Vuelve a intentarlo.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Mueve Maprisma Narrator a una carpeta cuya ruta solo tenga letras, dígitos y . _ + - /"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Mueve Maprisma Narrator a una carpeta cuya ruta solo tenga letras, dígitos y . _ + - /",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator no pudo someter sus lanzadores a la comprobación del entorno: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Configuración o actualización en curso. Inténtalo de nuevo en un momento."
   },
   "it": {
     "Language": "Lingua",
@@ -1466,7 +1474,9 @@
     "Downloaded model pair is missing its default voice": "Alla coppia di modelli scaricata manca la voce predefinita",
     "Piper generated an empty voice sample": "Piper ha generato un campione vocale vuoto",
     "The reader did not answer in time. Try again.": "Il lettore non ha risposto in tempo. Riprova.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Sposta Maprisma Narrator in una cartella il cui percorso contenga solo lettere, cifre e . _ + - /"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Sposta Maprisma Narrator in una cartella il cui percorso contenga solo lettere, cifre e . _ + - /",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator non è riuscito a sottoporre i suoi avviatori al controllo dell’ambiente: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Configurazione o aggiornamento in corso. Riprova tra un momento."
   },
   "pt": {
     "Language": "Idioma",
@@ -1816,7 +1826,9 @@
     "Downloaded model pair is missing its default voice": "Falta a voz predefinida ao par de modelos transferido",
     "Piper generated an empty voice sample": "O Piper gerou uma amostra de voz vazia",
     "The reader did not answer in time. Try again.": "O leitor não respondeu a tempo. Tente novamente.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Mova o Maprisma Narrator para uma pasta cujo caminho tenha apenas letras, algarismos e . _ + - /"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Mova o Maprisma Narrator para uma pasta cujo caminho tenha apenas letras, algarismos e . _ + - /",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "O Maprisma Narrator não conseguiu colocar os seus lançadores sob a verificação do ambiente: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Configuração ou atualização em curso. Tente novamente dentro de momentos."
   },
   "nl": {
     "Language": "Taal",
@@ -2166,7 +2178,9 @@
     "Downloaded model pair is missing its default voice": "Het gedownloade modelpaar mist de standaardstem",
     "Piper generated an empty voice sample": "Piper heeft een leeg stemvoorbeeld gemaakt",
     "The reader did not answer in time. Try again.": "Het leesprogramma antwoordde niet op tijd. Probeer het opnieuw.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Verplaats Maprisma Narrator naar een map waarvan het pad alleen letters, cijfers en . _ + - / bevat"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Verplaats Maprisma Narrator naar een map waarvan het pad alleen letters, cijfers en . _ + - / bevat",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator kon zijn starters niet onder de runtimecontrole brengen: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Installatie of update bezig. Probeer het zo opnieuw."
   },
   "pl": {
     "Language": "Język",
@@ -2516,6 +2530,8 @@
     "Downloaded model pair is missing its default voice": "W pobranej parze modeli brakuje domyślnego głosu",
     "Piper generated an empty voice sample": "Piper wygenerował pustą próbkę głosu",
     "The reader did not answer in time. Try again.": "Czytnik nie odpowiedział na czas. Spróbuj ponownie.",
-    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Przenieś Maprisma Narrator do folderu, którego ścieżka zawiera tylko litery, cyfry oraz . _ + - /"
+    "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Przenieś Maprisma Narrator do folderu, którego ścieżka zawiera tylko litery, cyfry oraz . _ + - /",
+    "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator nie mógł objąć swoich programów uruchamiających kontrolą środowiska: {0}",
+    "Setup or an update is in progress. Try again in a moment.": "Trwa konfiguracja lub aktualizacja. Spróbuj ponownie za chwilę."
   }
 }

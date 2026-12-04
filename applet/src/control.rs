@@ -22,6 +22,31 @@ pub fn bridge_script() -> PathBuf {
         .join("bridge.py")
 }
 
+// Entry points of earlier releases (the simple-reader launcher, the ocrvox.service drop-in) get
+// the runtime receipt check when the applet or the tray starts: setup_backend.py --migrate with the
+// system Python, standard library only; it starts nothing (the bridge runs it before every request too).
+pub fn migrate_command() -> (PathBuf, Vec<std::ffi::OsString>) {
+    let script = bridge_script().with_file_name("setup_backend.py");
+    (
+        PathBuf::from("/usr/bin/python3"),
+        vec!["-I".into(), "-B".into(), script.into_os_string(), "--migrate".into()],
+    )
+}
+
+pub async fn migrate() {
+    let (python, args) = migrate_command();
+    let child = tokio::process::Command::new(python)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn();
+    if let Ok(mut child) = child {
+        let _ = tokio::time::timeout(Duration::from_secs(120), child.wait()).await;
+    }
+}
+
 pub fn runtime() -> PathBuf {
     use std::os::unix::fs::MetadataExt;
     std::env::var_os("XDG_RUNTIME_DIR")

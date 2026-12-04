@@ -1,5 +1,4 @@
 """First-use setup, runnable with system Python before the reader exists."""
-from i18n import tr, trf
 import argparse
 import datetime
 import fcntl
@@ -10,12 +9,16 @@ import re
 import shutil
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / 'reader'))
+# Its own folders first: the applet and tray run `/usr/bin/python3 -I -B setup_backend.py --migrate`
+# (-I leaves the script's folder out of sys.path).
+sys.path[:0] = [str(ROOT), str(ROOT / 'reader')]
+from i18n import tr, trf  # noqa: E402
 import languages  # noqa: E402  (stdlib only, shared with the reader runtime)
 import runtime_receipt  # noqa: E402
 DATA = Path.home() / '.local/share/kindle-reader'
@@ -33,6 +36,18 @@ MODULES = ('PySide6', 'kokoro_onnx', 'numpy', 'soundfile', 'onnxruntime')
 SAFE_PATH = re.compile(r'[A-Za-z0-9._/+-]+')
 KOKORO_LAUNCHER_MARKERS = ('Kindle Reader Kokoro-82M TTS Wrapper', 'Managed by Read Aloud',
                            'Managed by ubruckhaus.simple-reader')
+# The marker of the launcher, unit and drop-in this app writes, and the one of its first release
+# (Screen Narrator for COSMIC). The Omarchy plugin's files carry the marker without the suffix:
+# they are the plugin's, which puts them under its own check.
+MANAGED = '# Managed by ubruckhaus.simple-reader (Maprisma Narrator)'
+OWN_MARKERS = (MANAGED, '# Managed by ubruckhaus.simple-reader (Screen Narrator for COSMIC)')
+OVERRIDE = 'read-aloud-runtime.conf'
+READ_LIMIT = 65536  # launchers, units and drop-ins are a few hundred bytes
+
+
+class Busy(Exception):
+    """Setup (or another migration) holds the setup lock."""
+
 child = None
 phase = ''
 
@@ -68,10 +83,46 @@ def requirements_dir():
     return folder
 
 
-def check_command():
+def check_command(folder=None):
     """The receipt check of the base runtime against the current requirements."""
-    return (runtime_receipt.SYSTEM_PYTHON + ' -I ' + requirements_dir() + '/runtime_receipt.py check '
+    return (runtime_receipt.SYSTEM_PYTHON + ' -I ' + (folder or requirements_dir()) + '/runtime_receipt.py check '
             '%h/.local/share/kindle-reader/venv base')
+
+
+def launcher_text(folder):
+    """~/.local/bin/simple-reader (the command of the desktop entry, its actions and shortcut
+    bindings): the runtime starts only after the receipt check with the system Python against
+    the requirements in `folder`. folder None (a backend path that would need quoting): never."""
+    check = (runtime_receipt.SYSTEM_PYTHON + ' -I ' + folder + '/runtime_receipt.py check ' +
+             shlex.quote(str(DATA / 'venv')) + ' base') if folder else '/usr/bin/false'
+    return ('#!/usr/bin/env bash\n' + MANAGED + '\n' +
+            ('export MAPRISMA_NARRATOR_REQUIREMENTS=' + folder + '\n' if folder else '') +
+            'if ! ' + check + '; then\n' +
+            '  notify-send -a "Maprisma Narrator" "Maprisma Narrator" ' +
+            shlex.quote(tr(runtime_receipt.NEEDS_SETUP)) + ' 2>/dev/null\n  exit 1\nfi\nexec ' +
+            shlex.quote(str(DATA / 'venv/bin/python')) + ' ' +
+            shlex.quote(str(DATA / 'app/reader.py')) + ' "$@"\n')
+
+
+def service_override(folder, old):
+    """The text of the managed ocrvox.service drop-in. Its ExecCondition= and ExecStart= replace
+    those of every earlier unit; folder None (a backend path that cannot be written into a unit)
+    makes the condition always skip the start. A Qwen model folder chosen in `old` is kept."""
+    kept = [line for line in (old or '').splitlines()
+            if line.startswith('Environment=QWEN_TTS_MODEL_DIR=')][-1:]
+    return (MANAGED + '''
+[Service]
+# The runtime starts only with a current receipt (otherwise the start is skipped).
+ExecCondition=
+ExecCondition=''' + (check_command(folder) if folder else '/usr/bin/false') + '''
+ExecStart=
+ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
+Environment=OCRVOX_BAR_WIDGET=1
+# No windows of its own: the bar icon is the COSMIC applet, the settings a Flutter app.
+Environment=QT_QPA_PLATFORM=offscreen
+Environment=PYTHONDONTWRITEBYTECODE=1
+''' + ('Environment=MAPRISMA_NARRATOR_REQUIREMENTS=' + folder + '\n' if folder else '') +
+            ''.join(line + '\n' for line in kept))
 
 
 def runtime_verified():
@@ -183,14 +234,7 @@ def install_launcher(backup):
             shutil.copy2(path, backup / path.name)
     # The runtime starts only with a receipt for the current requirements; otherwise setup has
     # to repair it. The reader checks its Piper runtime against the same requirements.
-    launcher.write_text('#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader (Maprisma Narrator)\n' +
-                        'export MAPRISMA_NARRATOR_REQUIREMENTS=' + requirements_dir() + '\n' +
-                        'if ! ' + runtime_receipt.SYSTEM_PYTHON + ' -I ' + requirements_dir() + '/runtime_receipt.py' +
-                        ' check ' + shlex.quote(str(DATA / 'venv')) + ' base; then\n' +
-                        '  notify-send -a "Maprisma Narrator" "Maprisma Narrator" ' +
-                        shlex.quote(tr(runtime_receipt.NEEDS_SETUP)) + ' 2>/dev/null\n  exit 1\nfi\nexec ' +
-                        shlex.quote(str(DATA / 'venv/bin/python')) + ' ' +
-                        shlex.quote(str(DATA / 'app/reader.py')) + ' "$@"\n')
+    launcher.write_text(launcher_text(requirements_dir()))
     launcher.chmod(0o755)
     desktop.write_text(template)
     # Earlier releases wrote ~/.local/bin/kindle-kokoro-tts, which started the runtime's Python
@@ -203,6 +247,142 @@ def install_launcher(backup):
     if any(marker in text for marker in KOKORO_LAUNCHER_MARKERS):
         shutil.copy2(old, backup / old.name)
         old.unlink()
+
+
+def read_own(path, markers):
+    """(present, text) of a launcher, unit or drop-in: text only for a small regular file of this
+    user carrying one of `markers`, read without following a link. A link, someone else's file, a
+    large or unreadable one is present but not ours (None); a missing one is (False, None)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False, None
+    except OSError:
+        return True, None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > READ_LIMIT:
+            return True, None
+        data = b''
+        while len(data) <= READ_LIMIT:
+            chunk = os.read(fd, READ_LIMIT + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        text = data.decode('utf-8') if len(data) <= READ_LIMIT else ''
+    except (OSError, UnicodeError):
+        return True, None
+    finally:
+        os.close(fd)
+    return True, (text if any(marker in text for marker in markers) else None)
+
+
+def _write(path, text, mode):
+    """Replaces `path` atomically (a link there is replaced, never followed)."""
+    fd, temporary = tempfile.mkstemp(prefix='.maprisma-narrator-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as output:
+            output.write(text)
+            os.fchmod(output.fileno(), mode)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def _keep(backup, name, text):
+    """Backs up what was read (mode 0600: a backed-up launcher must not stay runnable)."""
+    backup.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(backup / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, 'w') as output:
+        output.write(text)
+
+
+def _systemctl(*args, allowed=(0,)):
+    result = subprocess.run(['systemctl', '--user', *args], timeout=60, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode not in allowed:
+        raise subprocess.CalledProcessError(result.returncode, ['systemctl', '--user', *args])
+
+
+def _without_notice(text):
+    # The notification line follows the interface language; a launcher in another language is current.
+    return re.sub(r'(?m)^  notify-send .*\n', '', text)
+
+
+def migrate():
+    """Puts the entry points earlier releases wrote under the receipt check before anything can
+    start the runtime with them: run by the applet and the tray when they start and by the bridge
+    before every request. Under the setup lock (held: Busy), and everything is read only after
+    taking it. Only files with this app's marker change (backed up, 0600): a managed
+    ~/.local/bin/simple-reader (target of the desktop entry, its actions and shortcut bindings) is
+    rewritten with the check, the unchecked ~/.local/bin/kindle-kokoro-tts of 1.4.2 and earlier is
+    removed, and a managed ocrvox.service gets the current drop-in, whose ExecCondition= and
+    ExecStart= replace the unit's, then systemd is reloaded. Whenever this app's drop-in governs
+    the service, a reader running without a current receipt is stopped, changed files or not.
+    Nothing is started. Returns the names of the files changed."""
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = os.open(DATA / 'setup.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Busy() from None
+        return _migrate_locked()
+    finally:
+        os.close(lock)
+
+
+def _migrate_locked():
+    home = Path.home()
+    launcher = home / '.local/bin/simple-reader'
+    kokoro = home / '.local/bin/kindle-kokoro-tts'
+    override = UNIT.with_name('ocrvox.service.d') / OVERRIDE
+    try:
+        folder = requirements_dir()
+    except RuntimeError:
+        folder = None  # entry points that never start the runtime (setup asks to move the app)
+    changed = []
+    backup = DATA / 'backups' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-migrate')
+    text = read_own(launcher, OWN_MARKERS)[1]
+    wanted = launcher_text(folder)
+    if text is not None and _without_notice(text) != _without_notice(wanted):
+        _keep(backup, launcher.name, text)
+        _write(launcher, wanted, 0o755)
+        changed.append(launcher.name)
+    text = read_own(kokoro, KOKORO_LAUNCHER_MARKERS)[1]
+    if text is not None:
+        _keep(backup, kokoro.name, text)
+        kokoro.unlink()
+        changed.append(kokoro.name)
+    # The service is this app's when its drop-in is there, or, without any drop-in, its unit.
+    present, old = read_own(override, OWN_MARKERS)
+    if override.parent.is_symlink():
+        present, old = True, None  # a linked drop-in folder is never written through
+    ours = old is not None if present else read_own(UNIT, OWN_MARKERS)[1] is not None
+    if not ours:
+        return changed
+    wanted = service_override(folder, old)
+    if old != wanted:
+        if old is not None:
+            _keep(backup, override.name, old)
+        override.parent.mkdir(mode=0o700, exist_ok=True)
+        _write(override, wanted, 0o600)
+        try:
+            _systemctl('daemon-reload')
+        except (OSError, subprocess.SubprocessError):
+            # systemd still has the old definition: put the old file back so the next run retries.
+            if old is None:
+                override.unlink(missing_ok=True)
+            else:
+                _write(override, old, 0o600)
+            raise
+        changed.append(override.name)
+    # A reader started by an old definition, or one whose receipt went stale with an update,
+    # keeps running unchecked: stop it (an inactive or unloaded unit, 5, needs nothing).
+    if not runtime_verified():
+        _systemctl('stop', 'ocrvox.service', allowed=(0, 5))
+    return changed
 
 
 def install(language, backend_only=False, engine=None, ocr_language=None, translator=None, variant=None, voice=None):
@@ -268,7 +448,7 @@ def install(language, backend_only=False, engine=None, ocr_language=None, transl
         if existing:
             shutil.copy2(UNIT, backup / 'ocrvox.service')
         else:
-            UNIT.write_text('''# Managed by ubruckhaus.simple-reader (Maprisma Narrator)
+            UNIT.write_text(MANAGED + '''
 [Unit]
 Description=Maprisma Narrator OCR and speech
 PartOf=graphical-session.target
@@ -286,28 +466,12 @@ UMask=0077
         # A managed override updates legacy launchers without replacing their unit.
         drop = UNIT.with_name('ocrvox.service.d')
         drop.mkdir(exist_ok=True)
-        override = drop / 'read-aloud-runtime.conf'
-        kept = []
+        override = drop / OVERRIDE
+        previous = None
         if override.exists():
             shutil.copy2(override, backup / override.name)
-            # Keep a user-chosen Qwen model folder across upgrades.
-            kept = [line for line in override.read_text().splitlines()
-                    if line.startswith('Environment=QWEN_TTS_MODEL_DIR=')][-1:]
-        override_text = '''# Managed by ubruckhaus.simple-reader (Maprisma Narrator)
-[Service]
-# The runtime starts only with a current receipt (otherwise the start is skipped).
-ExecCondition=
-ExecCondition=''' + check_command() + '''
-ExecStart=
-ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
-Environment=OCRVOX_BAR_WIDGET=1
-# No windows of its own: the bar icon is the COSMIC applet, the settings a Flutter app.
-Environment=QT_QPA_PLATFORM=offscreen
-Environment=PYTHONDONTWRITEBYTECODE=1
-Environment=MAPRISMA_NARRATOR_REQUIREMENTS=''' + requirements_dir() + '''
-'''
-        override_text += ''.join(line + '\n' for line in kept)
-        override.write_text(override_text)
+            previous = override.read_text()
+        override.write_text(service_override(requirements_dir(), previous))
         install_launcher(backup)
         if not backend_only:
             report(tr('Installing selected Kokoro voice…'), 'voice')
@@ -336,6 +500,17 @@ Environment=MAPRISMA_NARRATOR_REQUIREMENTS=''' + requirements_dir() + '''
 
 if __name__ == '__main__':
     os.umask(0o077)
+    if sys.argv[1:] == ['--migrate']:  # the applet and the tray, when they start
+        try:
+            changed = migrate()
+        except Busy:
+            sys.exit(0)  # setup writes these files itself; the bridge refuses requests meanwhile
+        except Exception as error:
+            print('Maprisma Narrator: ' + str(error), file=sys.stderr)
+            sys.exit(1)
+        if changed:
+            print('Maprisma Narrator: put under the runtime receipt check: ' + ', '.join(changed))
+        sys.exit(0)
     signal.signal(signal.SIGTERM, interrupted)
     parser = argparse.ArgumentParser()
     parser.add_argument('--language', choices=sorted(languages.LANGUAGES), default='de')

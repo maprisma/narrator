@@ -65,5 +65,7 @@
   "en, es, fr, it, ja, pt, hi, zh · 54 voices": "en, es, fr, it, ja, pt, hi, zh · 54 voices",
   "{0} ({1})": "{0} ({1})",
   "{0} · Local": "{0} · Local",
-  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /"
+  "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /": "Move Maprisma Narrator to a folder whose path has only letters, digits and . _ + - /",
+  "Maprisma Narrator could not put its launchers under the runtime check: {0}": "Maprisma Narrator could not put its launchers under the runtime check: {0}",
+  "Setup or an update is in progress. Try again in a moment.": "Setup or an update is in progress. Try again in a moment."
 }

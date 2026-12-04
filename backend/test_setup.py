@@ -7,6 +7,18 @@ import setup_backend as setup
 import bridge
 
 
+def setUpModule():
+    # Bridge requests in these tests never touch the real launchers or service unit;
+    # MigrationTests checks migrate() itself, in a temp HOME.
+    global _migrate
+    _migrate = patch.object(bridge, 'migrate', return_value=[])
+    _migrate.start()
+
+
+def tearDownModule():
+    _migrate.stop()
+
+
 class SetupTests(unittest.TestCase):
     def test_hyprland_only_in_its_own_session(self):
         with tempfile.TemporaryDirectory() as run:
@@ -505,6 +517,244 @@ class ReceiptTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         bridge.socket_request({'command': 'on'})
                 start.assert_not_called()
+
+
+OLD_LAUNCHER = '#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader (Maprisma Narrator)\nexec {python} {reader} "$@"\n'  # 1.4.2 and earlier
+OLD_UNIT = """# Managed by ubruckhaus.simple-reader (Maprisma Narrator)
+[Unit]
+Description=Maprisma Narrator OCR and speech
+[Service]
+Type=simple
+ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
+Restart=on-failure
+"""  # 1.4.2 and earlier: no condition
+OLD_OVERRIDE = """# Managed by ubruckhaus.simple-reader (Maprisma Narrator)
+[Service]
+ExecStart=
+ExecStart=%h/.local/share/kindle-reader/venv/bin/python %h/.local/share/kindle-reader/app/reader.py
+Environment=QWEN_TTS_MODEL_DIR=/models/qwen
+"""
+PLUGIN_LAUNCHER = '#!/usr/bin/env bash\n# Managed by ubruckhaus.simple-reader\nexec /x/python /x/reader.py "$@"\n'
+
+
+class MigrationTests(unittest.TestCase):
+    """After an update without setup, no entry point of an earlier release starts the runtime's
+    Python before the receipt check (migrate(): applet/tray start and every bridge request)."""
+
+    def old_install(self, home, override=True):
+        data, source = fake_runtime(home)
+        (source / 'reader/reader.py').write_text('x')
+        bin_dir = home / '.local/bin'; bin_dir.mkdir(parents=True)
+        launcher = bin_dir / 'simple-reader'
+        launcher.write_text(OLD_LAUNCHER.format(python=data / 'venv/bin/python', reader=data / 'app/reader.py'))
+        launcher.chmod(0o755)
+        kokoro = bin_dir / 'kindle-kokoro-tts'
+        kokoro.write_text('#!' + str(data / 'venv/bin/python') + '\n# Managed by ubruckhaus.simple-reader\nimport sys, runpy\n')
+        kokoro.chmod(0o755)
+        unit = home / '.config/systemd/user/ocrvox.service'; unit.parent.mkdir(parents=True)
+        unit.write_text(OLD_UNIT)
+        if override:
+            (unit.parent / 'ocrvox.service.d').mkdir()
+            (unit.parent / 'ocrvox.service.d/read-aloud-runtime.conf').write_text(OLD_OVERRIDE)
+        return data, source, launcher, kokoro, unit
+
+    def migrate(self, home, data, source, unit, codes=None):
+        codes = list(codes or [])
+        def systemctl(argv, **kwargs):
+            return Mock(returncode=codes.pop(0) if codes else 0)
+        with patch('setup_backend.Path.home', return_value=home), patch.object(setup, 'DATA', data), \
+             patch.object(setup, 'ROOT', source), patch.object(setup, 'UNIT', unit), \
+             patch('setup_backend.subprocess.run', side_effect=systemctl) as run, \
+             patch.dict('os.environ') as env:
+            env.pop('APPDIR', None)
+            return setup.migrate(), [c.args[0][2:] for c in run.call_args_list]
+
+    def start(self, home, launcher):
+        import subprocess
+        tools = home / 'tools'; tools.mkdir(exist_ok=True)
+        notify = tools / 'notify-send'
+        notify.write_text('#!/bin/sh\necho "$@" >> ' + str(home / 'notified.txt') + '\n'); notify.chmod(0o700)
+        return subprocess.run(['/usr/bin/bash', str(launcher), 'toggle'], env={'PATH': str(tools), 'HOME': str(home)},
+                              capture_output=True).returncode
+
+    def test_old_launchers_and_service_are_put_under_the_check_without_starting_anything(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            override = unit.with_name('ocrvox.service.d') / 'read-aloud-runtime.conf'
+            changed, calls = self.migrate(home, data, source, unit)
+            self.assertEqual(changed, ['simple-reader', 'kindle-kokoro-tts', 'read-aloud-runtime.conf'])
+            # systemd reads the new definition; the old reader (no receipt) is stopped, never started.
+            self.assertEqual(calls, [['daemon-reload'], ['stop', 'ocrvox.service']])
+            self.assertEqual(unit.read_text(), OLD_UNIT)                   # the unit stays, the drop-in overrides it
+            text = override.read_text()
+            self.assertIn('ExecCondition=\nExecCondition=/usr/bin/python3 -I ' + str(source / 'reader/runtime_receipt.py') + ' check ', text)
+            self.assertIn('ExecStart=\nExecStart=%h/', text)
+            self.assertIn('Environment=QWEN_TTS_MODEL_DIR=/models/qwen\n', text)
+            self.assertEqual(override.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(kokoro.exists())
+            backups = list((data / 'backups').iterdir())
+            self.assertEqual(len(backups), 1)
+            for name in ('simple-reader', 'kindle-kokoro-tts', 'read-aloud-runtime.conf'):
+                self.assertEqual((backups[0] / name).stat().st_mode & 0o777, 0o600)    # not runnable
+            self.assertEqual((backups[0] / 'read-aloud-runtime.conf').read_text(), OLD_OVERRIDE)
+            # The rewritten launcher (target of the desktop entry and shortcuts) checks first.
+            self.assertIn('if ! /usr/bin/python3 -I ' + str(source / 'reader/runtime_receipt.py') + ' check ' + str(data / 'venv') + ' base; then',
+                          launcher.read_text())
+            self.assertEqual(self.start(home, launcher), 1)
+            self.assertFalse((home / 'ran.txt').exists())
+            complete_with(source / 'reader', data / 'venv')
+            self.assertEqual(self.start(home, launcher), 0)
+            self.assertIn('reader.py toggle', (home / 'ran.txt').read_text())
+            # Done once: with a current receipt the next run changes nothing and calls nothing.
+            self.assertEqual(self.migrate(home, data, source, unit), ([], []))
+
+    def test_an_old_unit_without_drop_in_gets_one_and_a_verified_reader_keeps_running(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home, override=False)
+            complete_with(source / 'reader', data / 'venv')
+            changed, calls = self.migrate(home, data, source, unit)
+            self.assertIn('read-aloud-runtime.conf', changed)
+            self.assertEqual(calls, [['daemon-reload']])                       # receipt current: no stop
+            self.assertIn('ExecCondition=/usr/bin/python3 -I ', (unit.parent / 'ocrvox.service.d/read-aloud-runtime.conf').read_text())
+
+    def test_a_reader_without_a_current_receipt_is_stopped_even_when_nothing_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            complete_with(source / 'reader', data / 'venv')
+            self.migrate(home, data, source, unit)
+            self.assertEqual(self.migrate(home, data, source, unit), ([], []))
+            import runtime_receipt, subprocess
+            with patch.object(runtime_receipt, 'digest', return_value='0' * 64):   # an update with new requirements
+                self.assertEqual(self.migrate(home, data, source, unit), ([], [['stop', 'ocrvox.service']]))
+                # An inactive or unloaded unit (exit 5) is fine; another failure is not.
+                self.assertEqual(self.migrate(home, data, source, unit, codes=[5]), ([], [['stop', 'ocrvox.service']]))
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.migrate(home, data, source, unit, codes=[1])
+
+    def test_files_without_this_apps_marker_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            override = unit.with_name('ocrvox.service.d') / 'read-aloud-runtime.conf'
+            launcher.write_text(PLUGIN_LAUNCHER)                               # the Omarchy plugin's
+            kokoro.write_text('#!/bin/sh\necho my own tool\n')
+            plugin_drop_in = '# Managed by ubruckhaus.simple-reader\n[Service]\nExecStart=\nExecStart=/plugin\n'
+            override.write_text(plugin_drop_in)                                # the plugin's drop-in governs
+            self.assertEqual(self.migrate(home, data, source, unit), ([], []))
+            self.assertEqual(launcher.read_text(), PLUGIN_LAUNCHER)
+            self.assertTrue(kokoro.exists())
+            self.assertEqual(override.read_text(), plugin_drop_in)
+            override.unlink()
+            unit.write_text('[Service]\nExecStart=/unrelated/program\n')       # someone else's unit
+            self.assertEqual(self.migrate(home, data, source, unit), ([], []))
+            self.assertFalse(override.exists())
+            # Links are not read or written through: a launcher, a drop-in, a drop-in folder.
+            target = home / 'elsewhere'; target.write_text(OLD_LAUNCHER)
+            launcher.unlink(); launcher.symlink_to(target)
+            unit.write_text(OLD_UNIT)
+            override.symlink_to(home / 'elsewhere-drop-in'); (home / 'elsewhere-drop-in').write_text(OLD_OVERRIDE)
+            self.assertEqual(self.migrate(home, data, source, unit), ([], []))
+            self.assertEqual(target.read_text(), OLD_LAUNCHER)
+            self.assertEqual((home / 'elsewhere-drop-in').read_text(), OLD_OVERRIDE)
+            override.unlink(); override.parent.rmdir()
+            (home / 'drop-ins').mkdir(); (home / 'drop-ins/read-aloud-runtime.conf').write_text(OLD_OVERRIDE)
+            override.parent.symlink_to(home / 'drop-ins')
+            self.assertEqual(self.migrate(home, data, source, unit), ([], []))
+            self.assertEqual((home / 'drop-ins/read-aloud-runtime.conf').read_text(), OLD_OVERRIDE)
+
+    def test_a_failed_reload_restores_the_old_drop_in_so_the_next_run_retries(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            override = unit.with_name('ocrvox.service.d') / 'read-aloud-runtime.conf'
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.migrate(home, data, source, unit, codes=[1])
+            self.assertEqual(override.read_text(), OLD_OVERRIDE)
+            changed, calls = self.migrate(home, data, source, unit)
+            self.assertIn('read-aloud-runtime.conf', changed)
+            self.assertIn(['daemon-reload'], calls)
+
+    def test_running_setup_keeps_the_lock_and_nothing_is_read_meanwhile(self):
+        import fcntl, os
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            lock = os.open(data / 'setup.lock', os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with patch.object(setup, 'read_own', side_effect=AssertionError('read before the lock')), \
+                     self.assertRaises(setup.Busy):
+                    self.migrate(home, data, source, unit)
+            finally:
+                os.close(lock)
+            self.assertIn('exec ' + str(data / 'venv/bin/python'), launcher.read_text())
+
+    def test_a_backend_path_that_needs_quoting_gets_entry_points_that_never_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            moved = home / 'my apps'; source.rename(moved)
+            self.migrate(home, data, moved, unit)
+            text = (unit.with_name('ocrvox.service.d') / 'read-aloud-runtime.conf').read_text()
+            self.assertIn('ExecCondition=\nExecCondition=/usr/bin/false\n', text)
+            self.assertNotIn('my apps', text)
+            complete_with(moved / 'reader', data / 'venv')
+            self.assertEqual(self.start(home, launcher), 1)
+            self.assertFalse((home / 'ran.txt').exists())
+
+    def test_a_launcher_in_another_interface_language_is_current(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            self.migrate(home, data, source, unit)
+            launcher.write_text(launcher.read_text().replace('Reader did not become ready', 'Das Leseprogramm'))
+            self.assertNotIn('simple-reader', self.migrate(home, data, source, unit)[0])
+
+    def test_bridge_migrates_before_it_can_reach_or_start_the_reader(self):
+        with patch.object(bridge, 'migrate', side_effect=RuntimeError('read-only')), \
+             patch.object(bridge, 'socket_request') as socket_request, patch('bridge.subprocess') as subprocess:
+            subprocess.SubprocessError = Exception
+            for command in ('on', 'toggle', 'status', 'setup'):
+                with self.assertRaisesRegex(ValueError, 'runtime check: read-only'):
+                    bridge.request({'command': command})
+            socket_request.assert_not_called()
+            subprocess.Popen.assert_not_called()
+            subprocess.run.assert_not_called()
+
+    def test_bridge_fails_closed_while_the_setup_lock_is_held(self):
+        with patch.object(bridge, 'migrate', side_effect=setup.Busy()), \
+             patch.object(bridge, 'socket_request') as socket_request, patch('bridge.subprocess.Popen') as spawn:
+            with patch.object(bridge, 'setup_state', return_value={'busy': False}):
+                for command in ('on', 'status', 'setup'):
+                    with self.assertRaisesRegex(ValueError, 'in progress'):
+                        bridge.request({'command': command})
+            # Setup itself holds the lock: its progress is still shown, the reader never asked.
+            with patch.object(bridge, 'setup_state', return_value={'busy': True, 'message': 'Installing', 'phase': 'runtime'}), \
+                 patch.object(bridge, 'readiness', return_value={'backend_ready': False, 'missing_packages': []}), \
+                 patch('bridge.Path.read_text', side_effect=OSError):
+                state = bridge.request({'command': 'status'})
+                self.assertTrue(state['setup_busy'])
+                with self.assertRaisesRegex(ValueError, 'Wait for setup'):
+                    bridge.request({'command': 'on'})
+            socket_request.assert_not_called()
+            spawn.assert_not_called()
+
+    def test_bridge_checks_the_receipt_before_it_talks_to_a_running_reader(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data, _ = fake_runtime(Path(folder))
+            with patch.object(setup, 'DATA', data), patch('bridge.socket.socket') as socket, patch('bridge.subprocess.run') as start:
+                with self.assertRaisesRegex(ValueError, 'Run setup'):
+                    bridge.socket_request({'command': 'status'})
+                socket.assert_not_called()                                    # not even connected
+                start.assert_not_called()
+
+    def test_applet_and_tray_start_run_the_migration_with_the_system_python(self):
+        import subprocess
+        root = Path(setup.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); launcher = home / '.local/bin/simple-reader'; launcher.parent.mkdir(parents=True)
+            launcher.write_text(OLD_LAUNCHER.format(python='/x/python', reader='/x/reader.py'))
+            result = subprocess.run(['/usr/bin/python3', '-I', '-B', str(root / 'setup_backend.py'), '--migrate'],
+                                    env={'HOME': str(home), 'PATH': '/nonexistent'}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('runtime_receipt.py check', launcher.read_text())
+            self.assertFalse((home / '.local/share/kindle-reader/setup-progress.json').exists())
 
 
 class ClipboardTests(unittest.TestCase):

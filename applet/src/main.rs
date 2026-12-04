@@ -793,7 +793,11 @@ impl cosmic::Application for Narrator {
         let look = app.read_look();
         (
             app,
-            Task::batch([look, Task::done(cosmic::Action::App(Message::Poll))]),
+            Task::batch([
+                look,
+                Task::done(cosmic::Action::App(Message::Poll)),
+                Task::perform(migrate(), |_| cosmic::Action::App(Message::Poll)),
+            ]),
         )
     }
 
