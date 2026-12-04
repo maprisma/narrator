@@ -2205,11 +2205,21 @@ class Reader(QObject):
             self.translation_status = ('Translation works: ' + out.strip()[:300]) if not code else ('Translation test failed: ' + (err or 'no text')[-400:])
         self.translation_worker.request(self.translation_request(sample), done)
 
-    def refresh_translator_models(self):
+    def refresh_translator_models(self, endpoint=None, token=None):
+        """The models of the active translation server, or of `endpoint` (a server being set up,
+        with its `token`; the active token only goes to the active server)."""
+        if token is not None and (not isinstance(token, str) or any(c in token for c in '\n\r') or len(token) > 16384):
+            raise ValueError('Invalid token settings')
+        settings = self.settings
+        if endpoint:
+            settings = dict(self.settings, translator_endpoint=endpoint_url(endpoint))
+        if not token:
+            token = self.translator_token if settings['translator_endpoint'] == self.settings['translator_endpoint'] else ''
         if self.translator_models_loading:
             return
         self.translator_models_loading = True
         self.translation_status = 'Asking the translation server for its models…'
+        target_endpoint = settings['translator_endpoint']
         def done(code, out, err):
             self.translator_models_loading = False
             if code:
@@ -2217,14 +2227,16 @@ class Reader(QObject):
                 return
             try:
                 self.translator_models = json.loads(out)['models'][:200]
-                if self.translator_models and not self.settings.get('translator_model'):
+                if (self.translator_models and self.settings.get('translator') == 'llm'
+                        and self.settings.get('translator_endpoint') == target_endpoint
+                        and not self.settings.get('translator_model')):
                     self.settings['translator_model'] = self.translator_models[0]
                     self.save()
                 self.translation_status = 'Models refreshed. Choose a chat/instruct model.' if self.translator_models else 'The server lists no models; enter the model name manually.'
             except (ValueError, KeyError, TypeError):
                 self.translation_status = 'Cannot read the server model list.'
         Task(self, [sys.executable, Path(__file__).with_name('translator.py')], done, timeout=30,
-             stdin_data=json.dumps({'action': 'models', 'settings': self.settings, 'token': self.translator_token}))
+             stdin_data=json.dumps({'action': 'models', 'settings': settings, 'token': token}))
 
     def install_translator(self):
         if self.enabled:
@@ -2344,7 +2356,7 @@ class Reader(QObject):
             elif command == 'update-kokoro': self.check_kokoro_updates(request.get('language', speech_language(self.settings)), update=True)
             elif command == 'cancel-kokoro-install': self.cancel_kokoro_install()
             elif command == 'test-translation': self.test_translation()
-            elif command == 'translator-models': self.refresh_translator_models()
+            elif command == 'translator-models': self.refresh_translator_models(request.get('endpoint'), request.get('token'))
             elif command == 'install-translator': self.install_translator()
             elif command == 'cancel-translator-install': self.cancel_translator_install()
             elif command == 'configure-translator-token': self.configure_translator_token(request.get('token', ''), request.get('remember_token', False))

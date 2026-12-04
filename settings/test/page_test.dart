@@ -623,46 +623,103 @@ void main() {
       expect(find.text('Offline (NLLB-200)'), findsOneWidget);
       expect(find.text('Offline translator'), findsOneWidget);
 
-      // Switch to an LLM server.
+      // Switch to an LLM server: only reveals the fields + typed destination note;
+      // sends neither configure nor translator-models until Apply / Find models.
+      List<Json> nonStatus() =>
+          bridge.sent.where((p) => p['command'] != 'status').toList();
+      bridge.sent.clear();
       await tester.tap(find.text('LLM server'));
       await tester.pumpAndSettle();
-      bridge.state['settings'] = {
-        ...bridge.state['settings'] as Map<String, dynamic>,
-        'translator': 'llm',
-      };
-      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
-      await tester.pumpAndSettle();
+      expect(nonStatus(), isEmpty);
+      expect(
+        find.byKey(const ValueKey('translator-destination-note')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('translator-typed-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        'Apply and Find models send text to 127.0.0.1:8080. The server there may pass it on to '
+        'other services (for example a cloud model); Maprisma Narrator cannot check this.',
+      );
 
-      // Click detected Ollama server chip -> configures endpoint + auto-picks first model.
+      // Switching back to Offline while unapplied also sends nothing.
+      await tester.tap(find.text('Offline (NLLB-200)'));
+      await tester.pumpAndSettle();
+      expect(nonStatus(), isEmpty);
+      expect(find.text('Offline translator'), findsOneWidget);
+
+      // Reveal LLM server again.
+      await tester.tap(find.text('LLM server'));
+      await tester.pumpAndSettle();
+      expect(nonStatus(), isEmpty);
+
+      // Click detected Ollama server chip -> fills URL + first model and updates typed note,
+      // without sending configure or translator-models.
       expect(
         find.byKey(const ValueKey('detected-server-Ollama')),
         findsOneWidget,
       );
       await tester.tap(find.byKey(const ValueKey('detected-server-Ollama')));
       await tester.pump();
+      expect(nonStatus(), isEmpty);
       expect(
-        bridge.sent.any(
-          (p) =>
-              p['command'] == 'configure' &&
-              (p['settings'] as Map)['translator_endpoint'] ==
-                  'http://127.0.0.1:11434/v1' &&
-              (p['settings'] as Map)['translator_model'] == 'qwen3:8b',
-        ),
-        isTrue,
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('translator-typed-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        'Apply and Find models send text to 127.0.0.1:11434. The server there may pass it on to '
+        'other services (for example a cloud model); Maprisma Narrator cannot check this.',
       );
-      expect(bridge.sent.last, {'command': 'translator-models'});
 
-      // With a server saved, the note names it and says it may pass the text on.
-      expect(
-        find.byKey(const ValueKey('translator-destination-note')),
-        findsNothing,
+      // Clicking Apply activates LLM on that endpoint + model, without querying translator-models.
+      await tester.tap(
+        find.byKey(const ValueKey('apply-translator-endpoint')),
       );
+      await tester.pump();
+      expect(nonStatus(), [
+        {
+          'command': 'configure',
+          'settings': {
+            'translator': 'llm',
+            'translator_endpoint': 'http://127.0.0.1:11434/v1',
+            'translator_model': 'qwen3:8b',
+          },
+        },
+      ]);
+
+      // Explicit Refresh / Find models queries translator-models for the typed endpoint.
+      await tester.tap(
+        find.byKey(const ValueKey('refresh-translator-models')),
+      );
+      await tester.pump();
+      expect(nonStatus().last, {
+        'command': 'translator-models',
+        'endpoint': 'http://127.0.0.1:11434/v1',
+      });
+
+      // With a server saved, the active note names it and says it may pass the text on.
       bridge.state['settings'] = {
         ...bridge.state['settings'] as Map<String, dynamic>,
+        'translator': 'llm',
         'translator_endpoint': 'http://127.0.0.1:11434/v1',
+        'translator_model': 'qwen3:8b',
       };
       await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('translator-typed-note')),
+        findsNothing,
+      );
       expect(
         tester
             .widget<Text>(
@@ -676,28 +733,60 @@ void main() {
         'services (for example a cloud model); Maprisma Narrator cannot check this.',
       );
 
-      // Enter custom HTTPS endpoint + Apply.
+      // Typing a different custom HTTPS endpoint live-updates translator-typed-note while keeping
+      // the active translator-destination-note until Apply.
+      bridge.sent.clear();
       final endpointField = find.descendant(
         of: find.byKey(const ValueKey('translator-endpoint-entry')),
         matching: find.byType(TextField),
       );
       await tester.enterText(endpointField, 'https://api.example.com/v1');
       await tester.pump();
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('translator-typed-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        'Apply and Find models send text to api.example.com:443. The server there may pass it '
+        'on to other services (for example a cloud model); Maprisma Narrator cannot check this.',
+      );
+      expect(
+        find.byKey(const ValueKey('translator-destination-note')),
+        findsOneWidget,
+      );
+
+      // Clicking Find models queries the newly typed endpoint directly.
+      await tester.tap(
+        find.byKey(const ValueKey('find-translator-models')),
+      );
+      await tester.pump();
+      expect(nonStatus().last, {
+        'command': 'translator-models',
+        'endpoint': 'https://api.example.com/v1',
+      });
+
+      // Clicking Apply sends configure only (no translator-models).
+      bridge.sent.clear();
       await tester.tap(
         find.byKey(const ValueKey('apply-translator-endpoint')),
       );
       await tester.pump();
-      expect(
-        bridge.sent.any(
-          (p) =>
-              p['command'] == 'configure' &&
-              (p['settings'] as Map)['translator_endpoint'] ==
-                  'https://api.example.com/v1',
-        ),
-        isTrue,
-      );
+      expect(nonStatus(), [
+        {
+          'command': 'configure',
+          'settings': {
+            'translator': 'llm',
+            'translator_endpoint': 'https://api.example.com/v1',
+            'translator_model': 'qwen3:8b',
+          },
+        },
+      ]);
 
-      // Enter manual model name + Apply.
+      // Enter manual model name + Apply (carries the visible endpoint as well).
       final modelField = find.descendant(
         of: find.byKey(const ValueKey('translator-model-entry')),
         matching: find.byType(TextField),
@@ -708,7 +797,11 @@ void main() {
       await tester.pump();
       expect(bridge.sent.last, {
         'command': 'configure',
-        'settings': {'translator': 'llm', 'translator_model': 'gpt-4o-mini'},
+        'settings': {
+          'translator': 'llm',
+          'translator_endpoint': 'https://api.example.com/v1',
+          'translator_model': 'gpt-4o-mini',
+        },
       });
 
       // Enter API key + Save key, then Clear.
@@ -733,6 +826,100 @@ void main() {
         'token': '',
         'remember_token': false,
       });
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'switching to LLM server during active reading or clicking a preset chip sends nothing until Apply',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final runner = FakeNarratorAskRunner(
+        helpers: const [],
+        localServers: const [],
+      );
+      final bridge = FakeBridge({
+        'status': 'Reading',
+        'enabled': true,
+        'backend_ready': true,
+        'setup_busy': false,
+        'nllb_ready': true,
+        'checks': [
+          {'ok': true},
+        ],
+        'languages': [
+          {'value': 'en', 'label': 'English'},
+          {'value': 'de', 'label': 'German · Deutsch'},
+        ],
+        'settings': {
+          'language': 'en',
+          'translate_to': 'de',
+          'translator': 'nllb',
+          'translator_endpoint': 'http://127.0.0.1:8080/v1',
+          'translator_model': 'old-model',
+          'provider': 'Local',
+        },
+      });
+
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+
+      List<Json> nonStatus() =>
+          bridge.sent.where((p) => p['command'] != 'status').toList();
+      bridge.sent.clear();
+      // Toggling to LLM server during active reading sends nothing (no read_again / no models).
+      await tester.tap(find.text('LLM server'));
+      await tester.pumpAndSettle();
+      expect(nonStatus(), isEmpty);
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('translator-typed-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        contains('127.0.0.1:8080'),
+      );
+
+      // Clicking a preset chip only fills the URL and updates the typed note.
+      await tester.tap(find.byKey(const ValueKey('preset-server-LM Studio')));
+      await tester.pump();
+      expect(nonStatus(), isEmpty);
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const ValueKey('translator-typed-note')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        'Apply and Find models send text to 127.0.0.1:1234. The server there may pass it on to '
+        'other services (for example a cloud model); Maprisma Narrator cannot check this.',
+      );
+
+      // When LLM IS active, switching back to Offline sends configure(translator: nllb).
+      bridge.state['settings'] = {
+        ...bridge.state['settings'] as Map<String, dynamic>,
+        'translator': 'llm',
+      };
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+      bridge.sent.clear();
+      await tester.tap(find.text('Offline (NLLB-200)'));
+      await tester.pump();
+      expect(nonStatus(), [
+        {
+          'command': 'configure',
+          'settings': {'translator': 'nllb'},
+        },
+      ]);
 
       await tester.pumpWidget(const SizedBox());
     },

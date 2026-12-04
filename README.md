@@ -114,9 +114,12 @@ Add **Maprisma Narrator** in **COSMIC Settings → Desktop → Panel → Applets
   to …", "Text to translate goes to …"; with a speech server also the Voice row, whose Test uses it)
   with the note that the server may pass the text on to other services (for example a cloud model)
   and Narrator cannot check this. The speech server group also names the typed address next to
-  **Find models**, **Test** and **Use**, before it is in use. A translation server is asked for its
-  models only when you click **Find models** / **Refresh**, whatever its address: turning translation
-  on (also through Ask AI) never sets up a server by itself.
+  **Find models**, **Test** and **Use**, before it is in use, and the translation server fields
+  name the typed address next to **Apply** and **Find models** before applying. Switching
+  **Translator** to **LLM server** or picking a server chip only shows and fills the URL until you
+  click **Apply** or **Find models**; a translation server is asked for its models only when you
+  click **Find models** / **Refresh**, whatever its address, and turning translation on (also
+  through Ask AI) never sets up a server by itself.
 
 ## Ask AI
 

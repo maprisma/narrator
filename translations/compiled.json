@@ -76,7 +76,8 @@
     "Uses an OpenAI-compatible LLM server": "Uses an OpenAI-compatible LLM server",
     "LLM server": "LLM server",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.",
-    "Find models, Test and Use send text to {0}.": "Find models, Test and Use send text to {0}."
+    "Find models, Test and Use send text to {0}.": "Find models, Test and Use send text to {0}.",
+    "Apply and Find models send text to {0}.": "Apply and Find models send text to {0}."
   },
   "de": {
     "Language": "Sprache",
@@ -435,7 +436,8 @@
     "Uses an OpenAI-compatible LLM server": "Nutzt einen OpenAI-kompatiblen LLM-Server",
     "LLM server": "LLM-Server",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Ein OpenAI-kompatibler Server mit /v1/audio/speech und WAV-Ausgabe. Er erhält den vorgelesenen Text und kann Sprache berechnen.",
-    "Find models, Test and Use send text to {0}.": "Modelle suchen, Testen und Verwenden senden Text an {0}."
+    "Find models, Test and Use send text to {0}.": "Modelle suchen, Testen und Verwenden senden Text an {0}.",
+    "Apply and Find models send text to {0}.": "Anwenden und Modelle suchen senden Text an {0}."
   },
   "fr": {
     "Language": "Langue",
@@ -794,7 +796,8 @@
     "Uses an OpenAI-compatible LLM server": "Utilise un serveur LLM compatible OpenAI",
     "LLM server": "Serveur LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un serveur compatible OpenAI avec /v1/audio/speech et sortie WAV. Il reçoit le texte lu et peut facturer la synthèse vocale.",
-    "Find models, Test and Use send text to {0}.": "Rechercher des modèles, Tester et Utiliser envoient du texte à {0}."
+    "Find models, Test and Use send text to {0}.": "Rechercher des modèles, Tester et Utiliser envoient du texte à {0}.",
+    "Apply and Find models send text to {0}.": "Appliquer et Rechercher des modèles envoient du texte à {0}."
   },
   "es": {
     "Language": "Idioma",
@@ -1153,7 +1156,8 @@
     "Uses an OpenAI-compatible LLM server": "Usa un servidor LLM compatible con OpenAI",
     "LLM server": "Servidor LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un servidor compatible con OpenAI con /v1/audio/speech y salida WAV. Recibe el texto leído y puede cobrar por la voz.",
-    "Find models, Test and Use send text to {0}.": "Buscar modelos, Probar y Usar envían texto a {0}."
+    "Find models, Test and Use send text to {0}.": "Buscar modelos, Probar y Usar envían texto a {0}.",
+    "Apply and Find models send text to {0}.": "Aplicar y Buscar modelos envían texto a {0}."
   },
   "it": {
     "Language": "Lingua",
@@ -1512,7 +1516,8 @@
     "Uses an OpenAI-compatible LLM server": "Usa un server LLM compatibile con OpenAI",
     "LLM server": "Server LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un server compatibile con OpenAI con /v1/audio/speech e uscita WAV. Riceve il testo letto e può addebitare la sintesi vocale.",
-    "Find models, Test and Use send text to {0}.": "Cerca modelli, Prova e Usa inviano testo a {0}."
+    "Find models, Test and Use send text to {0}.": "Cerca modelli, Prova e Usa inviano testo a {0}.",
+    "Apply and Find models send text to {0}.": "Applica e Cerca modelli inviano testo a {0}."
   },
   "pt": {
     "Language": "Idioma",
@@ -1871,7 +1876,8 @@
     "Uses an OpenAI-compatible LLM server": "Usa um servidor LLM compatível com OpenAI",
     "LLM server": "Servidor LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Um servidor compatível com OpenAI com /v1/audio/speech e saída WAV. Recebe o texto lido e pode cobrar pela voz.",
-    "Find models, Test and Use send text to {0}.": "Procurar modelos, Testar e Usar enviam texto para {0}."
+    "Find models, Test and Use send text to {0}.": "Procurar modelos, Testar e Usar enviam texto para {0}.",
+    "Apply and Find models send text to {0}.": "Aplicar e Procurar modelos enviam texto para {0}."
   },
   "nl": {
     "Language": "Taal",
@@ -2230,7 +2236,8 @@
     "Uses an OpenAI-compatible LLM server": "Gebruikt een OpenAI-compatibele LLM-server",
     "LLM server": "LLM-server",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Een OpenAI-compatibele server met /v1/audio/speech en WAV-uitvoer. Hij ontvangt de voorgelezen tekst en kan kosten rekenen voor spraak.",
-    "Find models, Test and Use send text to {0}.": "Modellen zoeken, Testen en Gebruiken sturen tekst naar {0}."
+    "Find models, Test and Use send text to {0}.": "Modellen zoeken, Testen en Gebruiken sturen tekst naar {0}.",
+    "Apply and Find models send text to {0}.": "Toepassen en Modellen zoeken sturen tekst naar {0}."
   },
   "pl": {
     "Language": "Język",
@@ -2589,6 +2596,7 @@
     "Uses an OpenAI-compatible LLM server": "Używa serwera LLM zgodnego z OpenAI",
     "LLM server": "Serwer LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Serwer zgodny z OpenAI z /v1/audio/speech i wyjściem WAV. Otrzymuje czytany tekst i może pobierać opłaty za mowę.",
-    "Find models, Test and Use send text to {0}.": "Znajdź modele, Przetestuj i Użyj wysyłają tekst do {0}."
+    "Find models, Test and Use send text to {0}.": "Znajdź modele, Przetestuj i Użyj wysyłają tekst do {0}.",
+    "Apply and Find models send text to {0}.": "Zastosuj i Znajdź modele wysyłają tekst do {0}."
   }
 }

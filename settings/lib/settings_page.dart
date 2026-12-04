@@ -147,6 +147,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _serverFilled = false;
   bool _translatorFilled = false;
   bool _translatorRememberFilled = false;
+  bool _editingLlmTranslator = false;
   bool _remember = false;
   bool _translatorRemember = false;
   String? _testedToken;
@@ -306,6 +307,10 @@ class _SettingsPageState extends State<SettingsPage> {
         _translatorRemember = truthy(settings['remember_translator_token']);
       }
 
+      if (settings['translator'] == 'llm' || !truthy(settings['translate_to'])) {
+        _editingLlmTranslator = false;
+      }
+
       if (!_translatorFilled && state['settings'] != null) {
         _translatorFilled = true;
         _translatorEndpoint.text =
@@ -367,22 +372,18 @@ class _SettingsPageState extends State<SettingsPage> {
     if (file != null) _qwenPaths[key]!.text = file.path;
   }
 
-  void _applyTranslatorEndpoint([String? overrideUrl, String? autoModel]) {
-    final url = (overrideUrl ?? _translatorEndpoint.text).trim();
+  void _applyTranslatorEndpoint() {
+    final url = _translatorEndpoint.text.trim();
     if (url.isEmpty) return;
     if (_translatorEndpoint.text != url) {
       _translatorEndpoint.text = url;
     }
-    final patch = <String, dynamic>{
+    final model = _translatorModel.text.trim();
+    _configure({
       'translator': 'llm',
       'translator_endpoint': url,
-    };
-    if (autoModel != null && autoModel.isNotEmpty) {
-      _translatorModel.text = autoModel;
-      patch['translator_model'] = autoModel;
-    }
-    _configure(patch);
-    _send({'command': 'translator-models'});
+      if (model.isNotEmpty) 'translator_model': model,
+    });
   }
 
   void _applyTranslatorModel([String? overrideModel]) {
@@ -390,7 +391,23 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_translatorModel.text != model) {
       _translatorModel.text = model;
     }
-    _configure({'translator': 'llm', 'translator_model': model});
+    final url = _translatorEndpoint.text.trim();
+    if (url.isEmpty) return;
+    _configure({
+      'translator': 'llm',
+      'translator_endpoint': url,
+      'translator_model': model,
+    });
+  }
+
+  void _refreshTranslatorModels() {
+    final url = _translatorEndpoint.text.trim();
+    if (url.isEmpty) return;
+    _send({
+      'command': 'translator-models',
+      'endpoint': url,
+      if (_translatorToken.text.isNotEmpty) 'token': _translatorToken.text,
+    });
   }
 
   void _applyTranslatorToken() {
@@ -415,12 +432,16 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _runAiAction(NarratorAiAction action) async {
-    if (action.type == NarratorAiActionType.installTranslator &&
-        _settings['translator'] != 'nllb') {
-      await _send({
-        'command': 'configure',
-        'settings': {'translator': 'nllb'},
-      });
+    if (action.type == NarratorAiActionType.installTranslator) {
+      if (_editingLlmTranslator) {
+        setState(() => _editingLlmTranslator = false);
+      }
+      if (_settings['translator'] != 'nllb') {
+        await _send({
+          'command': 'configure',
+          'settings': {'translator': 'nllb'},
+        });
+      }
     }
     await _send(action.toBridgePayload());
   }
@@ -1232,12 +1253,15 @@ class _SettingsPageState extends State<SettingsPage> {
     final colors = stateColors(context);
     final target = settings['translate_to'] as String? ?? '';
     final translating = target.isNotEmpty;
-    final offlineSelected = settings['translator'] != 'llm';
+    final llmActive = settings['translator'] == 'llm';
+    final llmSelected = llmActive || _editingLlmTranslator;
+    final offlineSelected = !llmSelected;
     final installingTranslator = truthy(state['installing_translator']);
     final nllbReady = truthy(state['nllb_ready']);
-    final server = translating && !offlineSelected;
+    final server = translating && llmSelected;
     final translatorKeyReady = truthy(state['translator_key_ready']);
 
+    final savedEndpoint = '${settings['translator_endpoint'] ?? ''}'.trim();
     final currentEndpoint = _translatorEndpoint.text.trim();
     final detectedForEndpoint = _detectedLocalServers
         .where((s) => s.endpoint == currentEndpoint)
@@ -1247,7 +1271,8 @@ class _SettingsPageState extends State<SettingsPage> {
         for (final m in state['translator_models'] as List)
           if (truthy(m)) '$m',
       if (detectedForEndpoint != null) ...detectedForEndpoint.models,
-      if (truthy(settings['translator_model']))
+      if (truthy(settings['translator_model']) &&
+          (savedEndpoint.isEmpty || currentEndpoint == savedEndpoint))
         '${settings['translator_model']}',
     }.toList();
 
@@ -1267,7 +1292,12 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
               value: target,
               searchable: true,
-              onPick: (value) => _configure({'translate_to': value}),
+              onPick: (value) {
+                if (value.isEmpty && _editingLlmTranslator) {
+                  setState(() => _editingLlmTranslator = false);
+                }
+                _configure({'translate_to': value});
+              },
             ),
           ],
         ),
@@ -1296,14 +1326,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 onSelectionChanged: (picked) {
                   final mode = picked.first;
                   if (mode == 'nllb') {
-                    _configure({'translator': 'nllb'});
+                    setState(() => _editingLlmTranslator = false);
+                    if (llmActive) {
+                      _configure({'translator': 'nllb'});
+                    }
                   } else {
-                    final endpoint = _translatorEndpoint.text.trim().isNotEmpty
-                        ? _translatorEndpoint.text.trim()
-                        : (_detectedLocalServers.isNotEmpty
-                              ? _detectedLocalServers.first.endpoint
-                              : servers.first.$2);
-                    _applyTranslatorEndpoint(endpoint);
+                    // Reveal the server fields and destination note first; only Apply / Find models contact a server.
+                    setState(() => _editingLlmTranslator = true);
                   }
                 },
               ),
@@ -1391,13 +1420,13 @@ class _SettingsPageState extends State<SettingsPage> {
                                       srv.models.length,
                                     ]),
                             ),
-                            onPressed: () => _applyTranslatorEndpoint(
-                              srv.endpoint,
-                              _translatorModel.text.trim().isEmpty &&
-                                      srv.models.isNotEmpty
-                                  ? srv.models.first
-                                  : null,
-                            ),
+                            onPressed: () {
+                              _translatorEndpoint.text = srv.endpoint;
+                              if (_translatorModel.text.trim().isEmpty &&
+                                  srv.models.isNotEmpty) {
+                                _translatorModel.text = srv.models.first;
+                              }
+                            },
                           ),
                       ],
                     ),
@@ -1417,9 +1446,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       children: [
                         for (final (name, url) in servers)
                           ActionChip(
+                            key: ValueKey('preset-server-$name'),
                             visualDensity: VisualDensity.compact,
                             label: Text(name),
-                            onPressed: () => _applyTranslatorEndpoint(url),
+                            onPressed: () => _translatorEndpoint.text = url,
                           ),
                       ],
                     ),
@@ -1445,8 +1475,28 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+        // Typed destination note: always shown before Apply or when editing to another server.
+        if (server &&
+            currentEndpoint.isNotEmpty &&
+            (!llmActive || currentEndpoint != savedEndpoint))
+          Padding(
+            key: const ValueKey('translator-typed-note'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: AppSpace.xs,
+            ),
+            child: Text(
+              serverNote(
+                'Apply and Find models send text to {0}.',
+                currentEndpoint,
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         // Where the text to translate goes, always shown while a server translates.
-        if (server && '${settings['translator_endpoint'] ?? ''}'.trim().isNotEmpty)
+        if (server && llmActive && savedEndpoint.isNotEmpty)
           Padding(
             key: const ValueKey('translator-destination-note'),
             padding: const EdgeInsets.symmetric(
@@ -1456,7 +1506,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Text(
               serverNote(
                 'Text to translate goes to {0}.',
-                '${settings['translator_endpoint']}',
+                savedEndpoint,
               ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -1470,7 +1520,10 @@ class _SettingsPageState extends State<SettingsPage> {
             enabled: ready,
             suffixes: [
               TextButton(
-                onPressed: () => _send({'command': 'translator-models'}),
+                key: const ValueKey('refresh-translator-models'),
+                onPressed: currentEndpoint.isNotEmpty
+                    ? _refreshTranslatorModels
+                    : null,
                 child: Text(tr('Refresh')),
               ),
               ChoiceButton(
@@ -1494,12 +1547,17 @@ class _SettingsPageState extends State<SettingsPage> {
             suffixes: [
               if (models.isEmpty)
                 TextButton(
-                  onPressed: () => _send({'command': 'translator-models'}),
+                  key: const ValueKey('find-translator-models'),
+                  onPressed: currentEndpoint.isNotEmpty
+                      ? _refreshTranslatorModels
+                      : null,
                   child: Text(tr('Find models')),
                 ),
               OutlinedButton(
                 key: const ValueKey('apply-translator-model'),
-                onPressed: _translatorModel.text.trim().isNotEmpty
+                onPressed:
+                    currentEndpoint.isNotEmpty &&
+                        _translatorModel.text.trim().isNotEmpty
                     ? () => _applyTranslatorModel()
                     : null,
                 child: Text(tr('Apply')),
@@ -1509,7 +1567,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (server)
           EntryPrefRow(
             key: const ValueKey('translator-token-entry'),
-            title: translatorKeyReady
+            title: translatorKeyReady && currentEndpoint == savedEndpoint
                 ? tr(
                     'API key / token (one is in use; enter a new one to replace it)',
                   )

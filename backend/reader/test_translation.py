@@ -163,5 +163,40 @@ class TranslationReadinessTests(unittest.TestCase):
             subject.refresh_translator_models.assert_not_called()
         self.assertEqual(subject.settings['translator_model'], '')
 
+    def test_refresh_translator_models_uses_typed_endpoint_without_leaking_token_or_mutating_draft(self):
+        captured = {}
+
+        def fake_task(_owner, _args, done, timeout=30, stdin_data=''):
+            captured['payload'] = json.loads(stdin_data)
+            done(0, json.dumps({'models': ['m1', 'm2']}), '')
+
+        # Different typed endpoint while still on nllb: queries typed endpoint, does not leak
+        # saved token of the old endpoint, and does not auto-bind translator_model.
+        subject = SimpleNamespace(
+            settings=dict(DEFAULTS, language='de', translate_to='en', translator='nllb',
+                          translator_endpoint='http://127.0.0.1:8080/v1', translator_model=''),
+            translator_token='secret-old-token',
+            translator_models=[],
+            translator_models_loading=False,
+            translation_status='',
+            save=Mock(),
+        )
+        with patch('reader.Task', side_effect=fake_task):
+            Reader.refresh_translator_models(subject, endpoint='http://127.0.0.1:11434/v1')
+        self.assertEqual(captured['payload']['settings']['translator_endpoint'], 'http://127.0.0.1:11434/v1')
+        self.assertEqual(captured['payload']['token'], '')
+        self.assertEqual(subject.translator_models, ['m1', 'm2'])
+        self.assertEqual(subject.settings['translator_model'], '')
+        subject.save.assert_not_called()
+
+        # Matching active LLM endpoint: reuses saved token and auto-fills empty translator_model.
+        subject.settings['translator'] = 'llm'
+        with patch('reader.Task', side_effect=fake_task):
+            Reader.refresh_translator_models(subject, endpoint='http://127.0.0.1:8080/v1')
+        self.assertEqual(captured['payload']['settings']['translator_endpoint'], 'http://127.0.0.1:8080/v1')
+        self.assertEqual(captured['payload']['token'], 'secret-old-token')
+        self.assertEqual(subject.settings['translator_model'], 'm1')
+        subject.save.assert_called_once()
+
 if __name__ == '__main__':
     unittest.main()

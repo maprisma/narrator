@@ -355,5 +355,6 @@
   "Uses an OpenAI-compatible LLM server": "Usa un servidor LLM compatible con OpenAI",
   "LLM server": "Servidor LLM",
   "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un servidor compatible con OpenAI con /v1/audio/speech y salida WAV. Recibe el texto leído y puede cobrar por la voz.",
-  "Find models, Test and Use send text to {0}.": "Buscar modelos, Probar y Usar envían texto a {0}."
+  "Find models, Test and Use send text to {0}.": "Buscar modelos, Probar y Usar envían texto a {0}.",
+  "Apply and Find models send text to {0}.": "Aplicar y Buscar modelos envían texto a {0}."
 }
