@@ -198,5 +198,38 @@ class TranslationReadinessTests(unittest.TestCase):
         self.assertEqual(subject.settings['translator_model'], 'm1')
         subject.save.assert_called_once()
 
+    def test_configure_translator_token_rejects_draft_or_mismatched_endpoint(self):
+        subject = SimpleNamespace(
+            settings=dict(DEFAULTS, language='de', translate_to='en', translator='nllb',
+                          translator_endpoint='http://127.0.0.1:8080/v1', remember_translator_token=False),
+            translator_token='old-key',
+            translation_status='',
+            save=Mock(),
+        )
+        # While still on nllb: refused without modifying token or credentials file.
+        with patch('reader.store_token') as store:
+            with self.assertRaisesRegex(ValueError, 'Apply the translation server'):
+                Reader.configure_translator_token(subject, 'new-key', True, endpoint='http://127.0.0.1:8080/v1')
+        store.assert_not_called()
+        self.assertEqual(subject.translator_token, 'old-key')
+        subject.save.assert_not_called()
+
+        # While llm is active on 127.0.0.1:8080, saving a token for a different endpoint is refused.
+        subject.settings['translator'] = 'llm'
+        with patch('reader.store_token') as store:
+            with self.assertRaisesRegex(ValueError, 'Apply the translation server'):
+                Reader.configure_translator_token(subject, 'new-key', True, endpoint='https://api.example.com/v1')
+        store.assert_not_called()
+        self.assertEqual(subject.translator_token, 'old-key')
+        subject.save.assert_not_called()
+
+        # Matching endpoint (including normalized trailing slash) succeeds.
+        with patch('reader.store_token') as store:
+            Reader.configure_translator_token(subject, 'new-key', True, endpoint='http://127.0.0.1:8080/v1/')
+        store.assert_called_once()
+        self.assertEqual(subject.translator_token, 'new-key')
+        self.assertTrue(subject.settings['remember_translator_token'])
+        subject.save.assert_called_once()
+
 if __name__ == '__main__':
     unittest.main()

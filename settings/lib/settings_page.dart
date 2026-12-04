@@ -25,6 +25,31 @@ const servers = [
   ('Ollama', 'http://127.0.0.1:11434/v1'),
 ];
 
+/// Normalizes an http(s) endpoint URL the same way `endpoint_url` in reader.py does
+/// (trim whitespace, strip trailing slashes, lowercase scheme/host) for safe equality checks.
+String normalizeEndpointUrl(String url) {
+  final trimmed = url.trim().replaceFirst(RegExp(r'/+$'), '');
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      (!uri.isScheme('http') && !uri.isScheme('https'))) {
+    return trimmed;
+  }
+  final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
+  final port = uri.hasPort ? ':${uri.port}' : '';
+  final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+  return '${uri.scheme}://$host$port$path';
+}
+
+bool endpointMatches(String a, String b) {
+  final na = normalizeEndpointUrl(a);
+  final nb = normalizeEndpointUrl(b);
+  return na.isNotEmpty && na == nb;
+}
+
 /// `host:port` of a server [url] (the scheme's port when none is given); `''` when it is
 /// no http(s) URL. Shown wherever text goes to a server.
 String serverAddress(String url) {
@@ -410,10 +435,18 @@ class _SettingsPageState extends State<SettingsPage> {
     });
   }
 
+  bool get _translatorTokenMatchesActive =>
+      _settings['translator'] == 'llm' &&
+      endpointMatches(
+        _translatorEndpoint.text,
+        '${_settings['translator_endpoint'] ?? ''}',
+      );
+
   void _applyTranslatorToken() {
-    if (_translatorToken.text.isEmpty) return;
+    if (_translatorToken.text.isEmpty || !_translatorTokenMatchesActive) return;
     _send({
       'command': 'configure-translator-token',
+      'endpoint': _translatorEndpoint.text.trim(),
       'token': _translatorToken.text,
       'remember_token': _translatorRemember,
     });
@@ -1263,8 +1296,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
     final savedEndpoint = '${settings['translator_endpoint'] ?? ''}'.trim();
     final currentEndpoint = _translatorEndpoint.text.trim();
+    final sameEndpoint = endpointMatches(currentEndpoint, savedEndpoint);
+    final activeSameEndpoint = llmActive && sameEndpoint;
     final detectedForEndpoint = _detectedLocalServers
-        .where((s) => s.endpoint == currentEndpoint)
+        .where((s) => endpointMatches(s.endpoint, currentEndpoint))
         .firstOrNull;
     final models = <String>{
       if (state['translator_models'] is List)
@@ -1272,7 +1307,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (truthy(m)) '$m',
       if (detectedForEndpoint != null) ...detectedForEndpoint.models,
       if (truthy(settings['translator_model']) &&
-          (savedEndpoint.isEmpty || currentEndpoint == savedEndpoint))
+          (savedEndpoint.isEmpty || sameEndpoint))
         '${settings['translator_model']}',
     }.toList();
 
@@ -1476,9 +1511,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         // Typed destination note: always shown before Apply or when editing to another server.
-        if (server &&
-            currentEndpoint.isNotEmpty &&
-            (!llmActive || currentEndpoint != savedEndpoint))
+        if (server && currentEndpoint.isNotEmpty && !activeSameEndpoint)
           Padding(
             key: const ValueKey('translator-typed-note'),
             padding: const EdgeInsets.symmetric(
@@ -1533,7 +1566,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: _translatorModel.text.trim().isNotEmpty
                     ? _translatorModel.text.trim()
                     : settings['translator_model'] as String?,
-                onPick: (value) => _applyTranslatorModel(value),
+                onPick: (value) {
+                  if (activeSameEndpoint) {
+                    _applyTranslatorModel(value);
+                  } else {
+                    _translatorModel.text = value;
+                  }
+                },
               ),
             ],
           ),
@@ -1567,7 +1606,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (server)
           EntryPrefRow(
             key: const ValueKey('translator-token-entry'),
-            title: translatorKeyReady && currentEndpoint == savedEndpoint
+            title: translatorKeyReady && activeSameEndpoint
                 ? tr(
                     'API key / token (one is in use; enter a new one to replace it)',
                   )
@@ -1575,20 +1614,24 @@ class _SettingsPageState extends State<SettingsPage> {
             controller: _translatorToken,
             password: true,
             enabled: ready,
-            onSubmitted: (_) => _applyTranslatorToken(),
+            onSubmitted: activeSameEndpoint
+                ? (_) => _applyTranslatorToken()
+                : null,
             suffixes: [
               OutlinedButton(
                 key: const ValueKey('save-translator-key'),
-                onPressed: _translatorToken.text.isNotEmpty
+                onPressed:
+                    activeSameEndpoint && _translatorToken.text.isNotEmpty
                     ? _applyTranslatorToken
                     : null,
                 child: Text(tr('Save key')),
               ),
-              if (translatorKeyReady)
+              if (translatorKeyReady && activeSameEndpoint)
                 TextButton(
                   key: const ValueKey('clear-translator-key'),
                   onPressed: () => _send({
                     'command': 'configure-translator-token',
+                    'endpoint': currentEndpoint,
                     'token': '',
                     'remember_token': false,
                   }),

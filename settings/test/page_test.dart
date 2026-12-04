@@ -681,7 +681,19 @@ void main() {
         'other services (for example a cloud model); Maprisma Narrator cannot check this.',
       );
 
-      // Clicking Apply activates LLM on that endpoint + model, without querying translator-models.
+      // In draft mode (!llmActive), Save key is disabled, Clear is hidden, and picking a
+      // discovered model only fills the model field without calling configure.
+      expect(
+        find.byKey(const ValueKey('clear-translator-key')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('translator-model-choice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('llama3.2').last);
+      await tester.pumpAndSettle();
+      expect(nonStatus(), isEmpty);
+
+      // Clicking Apply activates LLM on that endpoint + picked model, without querying translator-models.
       await tester.tap(
         find.byKey(const ValueKey('apply-translator-endpoint')),
       );
@@ -692,7 +704,7 @@ void main() {
           'settings': {
             'translator': 'llm',
             'translator_endpoint': 'http://127.0.0.1:11434/v1',
-            'translator_model': 'qwen3:8b',
+            'translator_model': 'llama3.2',
           },
         },
       ]);
@@ -712,7 +724,7 @@ void main() {
         ...bridge.state['settings'] as Map<String, dynamic>,
         'translator': 'llm',
         'translator_endpoint': 'http://127.0.0.1:11434/v1',
-        'translator_model': 'qwen3:8b',
+        'translator_model': 'llama3.2',
       };
       await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
       await tester.pumpAndSettle();
@@ -732,6 +744,23 @@ void main() {
         'Text to translate goes to 127.0.0.1:11434. The server there may pass it on to other '
         'services (for example a cloud model); Maprisma Narrator cannot check this.',
       );
+
+      // When active on the same endpoint, picking a discovered model applies it directly.
+      bridge.sent.clear();
+      await tester.tap(find.byKey(const ValueKey('translator-model-choice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('qwen3:8b').last);
+      await tester.pumpAndSettle();
+      expect(nonStatus(), [
+        {
+          'command': 'configure',
+          'settings': {
+            'translator': 'llm',
+            'translator_endpoint': 'http://127.0.0.1:11434/v1',
+            'translator_model': 'qwen3:8b',
+          },
+        },
+      ]);
 
       // Typing a different custom HTTPS endpoint live-updates translator-typed-note while keeping
       // the active translator-destination-note until Apply.
@@ -804,25 +833,61 @@ void main() {
         },
       });
 
-      // Enter API key + Save key, then Clear.
+      // While the typed URL differs from the active saved endpoint, Save key is disabled,
+      // Clear is hidden, and submitting the token field sends nothing (no leak to the old server).
+      bridge.sent.clear();
       final tokenField = find.descendant(
         of: find.byKey(const ValueKey('translator-token-entry')),
         matching: find.byType(TextField),
       );
       await tester.enterText(tokenField, 'sk-secret-123');
       await tester.pump();
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.byKey(const ValueKey('save-translator-key')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.byKey(const ValueKey('clear-translator-key')),
+        findsNothing,
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(nonStatus(), isEmpty);
+
+      // Once the new endpoint is active in settings (also matching with a trailing slash),
+      // Save key and Clear send configure-translator-token bound to that endpoint.
+      bridge.state['settings'] = {
+        ...bridge.state['settings'] as Map<String, dynamic>,
+        'translator': 'llm',
+        'translator_endpoint': 'https://api.example.com/v1',
+        'translator_model': 'gpt-4o-mini',
+      };
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+      await tester.enterText(endpointField, 'https://api.example.com/v1/');
+      await tester.enterText(tokenField, 'sk-secret-123');
+      await tester.pump();
+      bridge.sent.clear();
       await tester.tap(find.byKey(const ValueKey('save-translator-key')));
       await tester.pump();
-      expect(bridge.sent.last, {
-        'command': 'configure-translator-token',
-        'token': 'sk-secret-123',
-        'remember_token': false,
-      });
+      expect(nonStatus(), [
+        {
+          'command': 'configure-translator-token',
+          'endpoint': 'https://api.example.com/v1/',
+          'token': 'sk-secret-123',
+          'remember_token': false,
+        },
+      ]);
 
       await tester.tap(find.byKey(const ValueKey('clear-translator-key')));
       await tester.pump();
-      expect(bridge.sent.last, {
+      expect(nonStatus().last, {
         'command': 'configure-translator-token',
+        'endpoint': 'https://api.example.com/v1/',
         'token': '',
         'remember_token': false,
       });

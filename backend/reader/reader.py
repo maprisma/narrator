@@ -2182,9 +2182,13 @@ class Reader(QObject):
                 self.provider_status = 'Cannot read model update result'
         self.install_task = Task(self, args, done, timeout=1800 if update else 90)
 
-    def configure_translator_token(self, token, remember):
+    def configure_translator_token(self, token, remember, endpoint=None):
         if not isinstance(token, str) or '\n' in token or '\r' in token or len(token) > 16384 or not isinstance(remember, bool):
             raise ValueError('Invalid token settings')
+        if self.settings.get('translator') != 'llm':
+            raise ValueError('Apply the translation server before saving its token')
+        if endpoint is not None and endpoint_url(endpoint) != endpoint_url(self.settings['translator_endpoint']):
+            raise ValueError('Apply the translation server before saving its token')
         store_token(CONFIG.with_name('translation-credentials.json'), self.settings['translator_endpoint'], token, remember)
         self.translator_token = token
         self.settings['remember_translator_token'] = remember
@@ -2359,7 +2363,7 @@ class Reader(QObject):
             elif command == 'translator-models': self.refresh_translator_models(request.get('endpoint'), request.get('token'))
             elif command == 'install-translator': self.install_translator()
             elif command == 'cancel-translator-install': self.cancel_translator_install()
-            elif command == 'configure-translator-token': self.configure_translator_token(request.get('token', ''), request.get('remember_token', False))
+            elif command == 'configure-translator-token': self.configure_translator_token(request.get('token', ''), request.get('remember_token', False), request.get('endpoint'))
             elif command == 'settings': self.show_settings()
             elif command == 'quit': QTimer.singleShot(100, self.app.quit)
             elif command != 'status': raise ValueError('Unknown command')
