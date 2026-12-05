@@ -983,16 +983,21 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   final HelpersCatalog? catalogOverride;
 
   /// The kernel's socket tables and the uid they are checked against (tests use fakes):
-  /// a loopback port is only contacted when every listener there is this user's, and
-  /// the connected socket only used when its server end is this user's.
+  /// a loopback port is only dialled when every listener there is this user's (a first
+  /// filter), and the connected socket is only used when the socket that accepted this
+  /// very connection is this user's ([checkLoopbackPeer], the guard).
   final String procNet;
   final int? uid;
 
-  HttpClient _loopbackClient(Duration connectTimeout) => HttpClient()
+  /// An [HttpClient] whose every connection goes to `127.0.0.1:`[port] only (no proxy) and
+  /// is handed to the request only after [checkLoopbackPeer] passed on the connected socket
+  /// ([ownedLoopbackConnection]). Nothing (request line, headers, question) is written
+  /// before that check; a refused socket is destroyed unused. Probes and questions alike.
+  HttpClient _loopbackClient(int port, Duration connectTimeout) => HttpClient()
     ..connectionTimeout = connectTimeout
     ..findProxy = ((_) => 'DIRECT')
-    ..connectionFactory = ((uri, _, _) =>
-        ownedLoopbackConnection(uri.port, procNet: procNet, uid: uid));
+    ..connectionFactory = ((_, _, _) =>
+        ownedLoopbackConnection(port, procNet: procNet, uid: uid));
 
   Process? _activeProcess;
   bool _activeProcessIsSessionLeader = false;
@@ -1236,9 +1241,10 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   }
 
   Future<Object?> _probeLoopbackJson(int port, String path) async {
-    // Another user's server on this port is never contacted, not even probed.
+    // Another user's server on this port is never probed: a first filter here, and the
+    // owner of the socket that accepts the connection is checked before the first byte.
     if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) return null;
-    final client = _loopbackClient(probeTimeout);
+    final client = _loopbackClient(port, probeTimeout);
     try {
       final uri = Uri(scheme: 'http', host: '127.0.0.1', port: port, path: path);
       final req = await client.getUrl(uri).timeout(probeTimeout);
@@ -1388,11 +1394,12 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     if (loopbackListeners(port, procNet: procNet)?.isEmpty ?? false) {
       throw NarratorAiError('$server is not running.');
     }
-    // Neither the question nor Narrator's state goes to another user's server.
+    // Neither the question nor Narrator's state goes to another user's server: a first
+    // filter here; the guard is the owner check on the connection itself (_loopbackClient).
     if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) {
       throw NarratorAiError(LoopbackNotOwned(port).toString());
     }
-    final client = _loopbackClient(const Duration(seconds: 5));
+    final client = _loopbackClient(port, const Duration(seconds: 5));
     _activeHttpClient = client;
     try {
       if (token.cancelled) throw NarratorAiError('Request cancelled.');

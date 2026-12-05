@@ -1,8 +1,13 @@
 /// Who listens on a loopback TCP port (Linux `/proc/net/tcp` and `tcp6`), so Ask AI and the
 /// local server detection only talk to a model server that belongs to this user, never to
 /// another user's program waiting on the same port. The same rule as the reader's
-/// `online_provider.py`: every listener must be ours, and the server end of the connected
-/// socket must be ours before the first HTTP byte.
+/// `online_provider.py`.
+///
+/// The guard is [checkLoopbackPeer], bound to the connection itself: after connecting and
+/// before the first byte it looks up the socket that accepted this very connection
+/// ([acceptingOwners]); every one found must be this user's. [loopbackPortOwned] is only a
+/// first filter before connecting (the listener can change between that look-up and a
+/// connection; a replacement listener is caught by the check on the connection).
 library;
 
 import 'dart:async';
@@ -111,7 +116,8 @@ List<int>? loopbackListeners(int port, {String procNet = '/proc/net'}) {
 }
 
 /// Whether there is a listener on loopback [port] and every one belongs to this user.
-/// Checked before connecting, so another user's server is never contacted.
+/// A first filter before connecting (nothing is sent on this answer); the guard before the
+/// first byte is [checkLoopbackPeer] on the connected socket.
 bool loopbackPortOwned(int port, {String procNet = '/proc/net', int? uid}) {
   final mine = uid ?? currentUid();
   final found = loopbackListeners(port, procNet: procNet);
@@ -119,30 +125,62 @@ bool loopbackPortOwned(int port, {String procNet = '/proc/net', int? uid}) {
   return found.every((owner) => owner == mine);
 }
 
-/// Whether the server end of our connection `127.0.0.1:[localPort]` →
-/// `127.0.0.1:[serverPort]` belongs to this user: the server's row has the two ends
-/// swapped, is ESTABLISHED, and records the server socket's owner.
-bool loopbackConnectionOwned({
-  required int localPort,
-  required int serverPort,
-  String procNet = '/proc/net',
-  int? uid,
-}) {
-  final mine = uid ?? currentUid();
-  final rows = _rows(procNet);
-  if (mine == null || rows == null) return false;
-  return rows.any(
-    (r) =>
-        r.state == '01' &&
-        r.port == serverPort &&
-        r.remotePort == localPort &&
-        _is127001(r.table, r.address) &&
-        _is127001(r.table, r.remote) &&
-        r.uid == mine,
-  );
+// --- the socket that accepted one connection -------------------------------------------
+
+/// States of the server side of one loopback connection in `/proc/net/tcp(6)` that carry
+/// the owner of the listener that took it: `01` ESTABLISHED (the kernel copies the
+/// listener's owner into the socket it accepts) and `03` SYN_RECV (printed with the
+/// listener's owner). LISTEN (`0A`) and TIME_WAIT (`06`, uid 0) never count.
+const Set<String> _acceptedStates = {'01', '03'};
+
+/// Polls for the kernel to list the accepted side (it is listed at once): 25 × 20 ms.
+const int loopbackPeerTries = 25;
+
+/// [address] as `/proc/net/tcp` (little-endian spelling, [procHexAsLittleEndian]) writes an
+/// IPv4 address; an IPv4-mapped IPv6 address as its IPv4 address. Null for anything else.
+String? _procV4Hex(InternetAddress address) {
+  var raw = address.rawAddress.toList();
+  if (raw.length == 16 &&
+      raw.take(10).every((b) => b == 0) &&
+      raw[10] == 0xff &&
+      raw[11] == 0xff) {
+    raw = raw.sublist(12);
+  }
+  if (raw.length != 4) return null;
+  return raw.reversed
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join()
+      .toUpperCase();
 }
 
-/// Refused: the local server is not this user's, nothing was sent.
+/// The owners (uids) of the sockets that accepted the loopback connection from
+/// [peerAddress]:[peerPort] (our socket's own address and port) to `127.0.0.1:`[port]: the
+/// server side of exactly that connection (its local end `127.0.0.1:`[port], its remote end
+/// our address and port), so the owner of whichever listener took it, not of a listener
+/// seen earlier. `[]`: not listed (yet); `null`: cannot be told (tables unreadable).
+List<int>? acceptingOwners(
+  int port,
+  InternetAddress peerAddress,
+  int peerPort, {
+  String procNet = '/proc/net',
+}) {
+  final rows = _rows(procNet);
+  if (rows == null) return null;
+  final ours = _procV4Hex(peerAddress);
+  if (ours == null) return const [];
+  return [
+    for (final r in rows)
+      if (_acceptedStates.contains(r.state) &&
+          r.port == port &&
+          r.remotePort == peerPort &&
+          _is127001(r.table, r.address) &&
+          r.remote == (r.table == 'tcp' ? ours : '$_v6Mapped$ours'))
+        r.uid,
+  ];
+}
+
+/// Refused: the local server is not this user's (or its owner cannot be told), nothing
+/// was sent.
 final class LoopbackNotOwned implements Exception {
   LoopbackNotOwned(this.port);
   final int port;
@@ -152,35 +190,76 @@ final class LoopbackNotOwned implements Exception {
       'Nothing sent: no server of yours listens on 127.0.0.1:$port.';
 }
 
+/// On a connected [socket] to `127.0.0.1:`[port], before any byte is sent: the socket that
+/// accepted this very connection ([acceptingOwners]) is found and every one found belongs
+/// to this user (Narrator's rule: own uid only, no system-service exception). Throws
+/// [LoopbackNotOwned] otherwise, also when it cannot be told (fails closed). Binds the check
+/// to the listener that answers, not to one that listened on the port before.
+Future<void> checkLoopbackPeer(
+  Socket socket,
+  int port, {
+  String procNet = '/proc/net',
+  int? uid,
+  int tries = loopbackPeerTries,
+  Duration pause = const Duration(milliseconds: 20),
+}) async {
+  final InternetAddress ours;
+  final int ourPort;
+  try {
+    final host = InternetAddress.loopbackIPv4.rawAddress;
+    final peer = socket.remoteAddress.rawAddress;
+    if (socket.remotePort != port ||
+        peer.length != host.length ||
+        !Iterable<int>.generate(host.length).every((i) => peer[i] == host[i])) {
+      throw LoopbackNotOwned(port);
+    }
+    ours = socket.address;
+    ourPort = socket.port;
+  } on SocketException {
+    throw LoopbackNotOwned(port);
+  }
+  // a socket connected to itself (no listener, ephemeral port == [port]) has no peer
+  if (ourPort == port && _procV4Hex(ours) == '0100007F') {
+    throw LoopbackNotOwned(port);
+  }
+  final mine = uid ?? currentUid();
+  if (mine == null) throw LoopbackNotOwned(port);
+  List<int>? owners = const [];
+  for (var i = 0; i < tries; i++) {
+    owners = acceptingOwners(port, ours, ourPort, procNet: procNet);
+    if (owners == null || owners.isNotEmpty) break;
+    await Future<void>.delayed(pause);
+  }
+  if (owners == null || owners.isEmpty || owners.any((owner) => owner != mine)) {
+    throw LoopbackNotOwned(port);
+  }
+}
+
 /// For [HttpClient.connectionFactory]: connects to `127.0.0.1:[port]` only and hands the
-/// socket to HTTP only when this user owns the server's end of exactly that connection.
+/// socket to HTTP only after [checkLoopbackPeer] passed on exactly that connection; a
+/// refused socket is destroyed unused (nothing was written to it).
 Future<ConnectionTask<Socket>> ownedLoopbackConnection(
   int port, {
   String procNet = '/proc/net',
   int? uid,
+  int tries = loopbackPeerTries,
 }) async {
   final task = await Socket.startConnect(InternetAddress.loopbackIPv4, port);
   Future<Socket> verified() async {
     final socket = await task.socket;
     try {
-      // The server's row appears with the handshake; a short grace.
-      for (var i = 0; i < 5; i++) {
-        if (loopbackConnectionOwned(
-          localPort: socket.port,
-          serverPort: socket.remotePort,
-          procNet: procNet,
-          uid: uid,
-        )) {
-          return socket;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await checkLoopbackPeer(
+        socket,
+        port,
+        procNet: procNet,
+        uid: uid,
+        tries: tries,
+      );
     } on Object {
       socket.destroy();
       rethrow;
     }
-    socket.destroy();
-    throw LoopbackNotOwned(port);
+    return socket;
   }
 
   return ConnectionTask.fromSocket(verified(), task.cancel);

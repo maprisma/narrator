@@ -1,0 +1,14 @@
+# Changelog
+
+Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
+
+## 1.4.7
+
+- Loopback model, speech and translation servers: the owner is checked on the connected socket
+  itself, before the first byte. The socket that accepted exactly this connection
+  (`/proc/net/tcp`, `tcp6`) must be yours; otherwise the connection is closed unused ("Nothing
+  sent: …"). A listener look-up before connecting no longer decides (settings app:
+  `checkLoopbackPeer`; reader backend: `require_own_peer`).
+- maprisma-kit v0.3.5 (852cb6d): Copilot always runs with `--deny-tool=read --disable-builtin-mcps`;
+  the shipped helpers catalog is version 7.
+- Tray: the status icon registers with a well-known bus name (Quickshell unregistration bug).

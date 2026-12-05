@@ -107,66 +107,106 @@ void main() {
     expect(procHexAsLittleEndian('0100007F', host: Endian.little), '0100007F');
   });
 
-  test('the server end of the connected socket must be this user\'s', () {
-    // We are 127.0.0.1:50000 (0xC350), the server 127.0.0.1:8080.
-    var proc = _proc([
-      ('0100007F:1F90', '0100007F:C350', '01', 1000), // server end
-      ('0100007F:C350', '0100007F:1F90', '01', 1001), // our end
+  String hexPort(int port) => port.toRadixString(16).toUpperCase().padLeft(4, '0');
+
+  test('the owner is read for this exact connection only', () {
+    final lo = InternetAddress.loopbackIPv4;
+    // We are 127.0.0.1:50000 (0xC350), the server 127.0.0.1:8080 (0x1F90).
+    final proc = _proc(
+      [
+        ('0100007F:1F90', '0100007F:C351', '01', 1001), // another connection's server end
+        ('0100007F:C350', '0100007F:1F90', '01', 1002), // our own client socket
+        ('0100007F:1F90', '0100007F:C350', '06', 0), // TIME_WAIT leftovers have no owner
+        ('0100007F:1F90', _v4Any, '0A', 1003), // whoever listens now
+        ('0100007F:1F90', '0100007F:C350', '01', 1000), // the server end of our connection
+        ('0100007F:1F90', '0100007F:C352', '03', 1004), // SYN_RECV: the listener's owner
+      ],
+      [
+        // a dual-stack server lists an IPv4 client IPv4-mapped in tcp6
+        (
+          '0000000000000000FFFF00000100007F:1F90',
+          '0000000000000000FFFF00000100007F:C353',
+          '01',
+          1005,
+        ),
+      ],
+    );
+    expect(acceptingOwners(8080, lo, 50000, procNet: proc), [1000]);
+    expect(acceptingOwners(8080, lo, 50001, procNet: proc), [1001]);
+    expect(acceptingOwners(8080, lo, 50002, procNet: proc), [1004]);
+    expect(acceptingOwners(8080, lo, 50003, procNet: proc), [1005]);
+    expect(acceptingOwners(8080, lo, 50009, procNet: proc), isEmpty);
+    expect(acceptingOwners(8081, lo, 50000, procNet: proc), isEmpty);
+    expect(acceptingOwners(8080, lo, 50000, procNet: '/nonexistent'), isNull);
+  });
+
+  test('a connected socket passes only when every accepting socket is this user\'s', () async {
+    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(listener.close);
+    final received = <int>[];
+    listener.listen((s) => s.listen(received.addAll));
+    final socket = await Socket.connect(InternetAddress.loopbackIPv4, listener.port);
+    addTearDown(socket.destroy);
+    final server = '0100007F:${hexPort(listener.port)}';
+    final client = '0100007F:${hexPort(socket.port)}';
+    String rows(List<(String, int)> accepted) => _proc([
+      (server, _v4Any, '0A', 4242), // the listener the first filter saw is ours ...
+      for (final (state, uid) in accepted) (server, client, state, uid),
     ]);
-    expect(
-      loopbackConnectionOwned(
-        localPort: 50000,
-        serverPort: 8080,
-        procNet: proc,
-        uid: 1000,
-      ),
-      isTrue,
+    Future<void> check(String proc) =>
+        checkLoopbackPeer(socket, listener.port, procNet: proc, uid: 4242, tries: 2);
+    // ... but the socket that accepted this connection decides.
+    await check(rows([('01', 4242)]));
+    await check(rows([('03', 4242)]));
+    for (final accepted in [
+      <(String, int)>[('01', 4243)], // a replacement listener of another account
+      [('01', 4242), ('01', 4243)], // mixed owners: every one must be ours
+      [('01', 0)], // own uid only, no system-service exception
+      [('06', 4242)], // TIME_WAIT is no owner
+      <(String, int)>[], // not listed: fails closed
+    ]) {
+      await expectLater(
+        check(rows(accepted)),
+        throwsA(isA<LoopbackNotOwned>()),
+        reason: '$accepted',
+      );
+    }
+    // the real tables: this process's own listener passes, any other uid is refused
+    await checkLoopbackPeer(socket, listener.port);
+    await expectLater(
+      checkLoopbackPeer(socket, listener.port, uid: currentUid()! + 1),
+      throwsA(isA<LoopbackNotOwned>()),
     );
-    expect(
-      loopbackConnectionOwned(
-        localPort: 50000,
-        serverPort: 8080,
-        procNet: proc,
-        uid: 1001,
-      ),
-      isFalse,
+    // a socket checked against another port is refused
+    await expectLater(
+      checkLoopbackPeer(socket, listener.port + 1, tries: 1),
+      throwsA(isA<LoopbackNotOwned>()),
     );
-    expect(
-      loopbackConnectionOwned(
-        localPort: 50001,
-        serverPort: 8080,
-        procNet: proc,
-        uid: 1000,
-      ),
-      isFalse,
-    );
-    proc = _proc([('0100007F:1F90', '0100007F:C350', '0A', 1000)]);
-    expect(
-      loopbackConnectionOwned(
-        localPort: 50000,
-        serverPort: 8080,
-        procNet: proc,
-        uid: 1000,
-      ),
-      isFalse,
-    );
-    // A dual-stack server lists the IPv4 client IPv4-mapped in tcp6.
-    proc = _proc([], [
-      (
-        '0000000000000000FFFF00000100007F:1F90',
-        '0000000000000000FFFF00000100007F:C350',
-        '01',
-        1000,
-      ),
-    ]);
-    expect(
-      loopbackConnectionOwned(
-        localPort: 50000,
-        serverPort: 8080,
-        procNet: proc,
-        uid: 1000,
-      ),
-      isTrue,
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(received, isEmpty);
+  });
+
+  test('a socket connected to itself is no server', () async {
+    // a free port, then a connection from that port to itself (TCP simultaneous open)
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = probe.port;
+    await probe.close();
+    final Socket self;
+    try {
+      self = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        sourceAddress: InternetAddress.loopbackIPv4,
+        sourcePort: port,
+      );
+    } on SocketException {
+      markTestSkipped('this kernel did not connect the socket to itself');
+      return;
+    }
+    addTearDown(self.destroy);
+    await expectLater(
+      checkLoopbackPeer(self, port, tries: 1),
+      throwsA(isA<LoopbackNotOwned>()),
     );
   });
 

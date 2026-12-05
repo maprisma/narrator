@@ -142,8 +142,10 @@ with one click. Nothing is asked until you press **Ask**.
   running." (or llama-server / LM Studio). The settings window looks for them when it opens (`GET /v1/models`, `/api/tags`; the same list
   fills **Translation → Detected model servers**, so this also runs with Ask AI off), but only on a
   port where **every listening socket belongs to you** (`/proc/net/tcp`, `tcp6`, wildcard listeners
-  included); before a question is sent, the server end of exactly that connection must be yours too.
-  Another user's program on that port is never contacted ("Nothing sent: …"). No proxy, no redirects.
+  included). That look-up is only a first filter: after connecting and before the first byte (probe
+  or question), the socket that accepted exactly that connection must be yours, otherwise the
+  connection is closed unused. Another user's program on that port never gets a byte, also when it
+  took the port over after the look-up ("Nothing sent: …"). No proxy, no redirects.
   This check keeps other accounts out; it says nothing about where your own server sends a question.
 - **AI agents.** `claude`, `codex`, `pi` and `hermes` are offered when installed and signed in,
   found by their login files and API-key variables: `~/.claude/.credentials.json`,
@@ -287,7 +289,8 @@ cd settings && flutter test --no-pub
 
 `backend/reader/` is the Screen Narrator reader with this app's additions (the COSMIC/KDE/Hyprland
 desktop service client `cosmic_desktop.py`, and the fixes ported both ways, e.g. 1.4.1's check that
-a local speech or translation server belongs to you before anything is sent). The port translates common
+a local speech or translation server belongs to you before anything is sent; since 1.4.7 it is
+checked on the connected socket itself, before the first byte). The port translates common
 runtime statuses and readiness messages at its presentation boundaries; unknown
 runtime messages, external tool output, and operating-system diagnostics retain
 their original text. Device/model names, paths, filenames, book titles, and other
