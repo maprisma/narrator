@@ -2,6 +2,13 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.8
+
+- Setup: `install.sh` (`setup_backend.py --migrate --sync-app`) now refreshes the reader code in
+  `~/.local/share/kindle-reader/app` automatically whenever setup was already completed and the
+  runtime receipt is still current (`requirements-base.txt` unchanged), so code-only updates no
+  longer ask to run setup again.
+
 ## 1.4.7
 
 - Loopback model, speech and translation servers: the owner is checked on the connected socket
