@@ -558,7 +558,7 @@ class MigrationTests(unittest.TestCase):
             (unit.parent / 'ocrvox.service.d/read-aloud-runtime.conf').write_text(OLD_OVERRIDE)
         return data, source, launcher, kokoro, unit
 
-    def migrate(self, home, data, source, unit, codes=None, appdir=None):
+    def migrate(self, home, data, source, unit, codes=None, appdir=None, sync_app=False):
         codes = list(codes or [])
         def systemctl(argv, **kwargs):
             return Mock(returncode=codes.pop(0) if codes else 0)
@@ -569,7 +569,7 @@ class MigrationTests(unittest.TestCase):
             env.pop('APPDIR', None)
             if appdir:
                 env['APPDIR'] = str(appdir)
-            return setup.migrate(), [c.args[0][2:] for c in run.call_args_list]
+            return setup.migrate(sync_app=sync_app), [c.args[0][2:] for c in run.call_args_list]
 
     def start(self, home, launcher):
         import subprocess
@@ -744,10 +744,45 @@ class MigrationTests(unittest.TestCase):
     def test_install_sh_migrates_right_after_installing_the_backend(self):
         script = (Path(setup.__file__).resolve().parent.parent / 'install.sh').read_text()
         installed = script.index('mv "$data/maprisma-narrator/backend.new" "$data/maprisma-narrator/backend"')
-        migration = script.index('if ! /usr/bin/python3 -I -B "$data/maprisma-narrator/backend/setup_backend.py" --migrate; then')
+        migration = script.index('if ! /usr/bin/python3 -I -B "$data/maprisma-narrator/backend/setup_backend.py" --migrate --sync-app; then')
         self.assertLess(installed, migration)
         self.assertLess(migration, script.index('"$flutter" build linux'))
         self.assertIn('exit 1', script[migration:script.index('fi', migration)])
+
+    def test_sync_app_refreshes_verified_installation_without_needing_setup_again(self):
+        import runtime_receipt
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder); data, source, launcher, kokoro, unit = self.old_install(home)
+            complete_with(source / 'reader', data / 'venv')
+            self.migrate(home, data, source, unit)
+            # Simulate an update that edits reader.py while requirements-base.txt stays unchanged.
+            (source / 'reader/reader.py').write_text('updated reader code\n')
+            self.assertFalse(bridge._matches_installed(source / 'reader', data / 'app'))
+            changed, calls = self.migrate(home, data, source, unit, sync_app=True)
+            self.assertEqual(changed, ['app'])
+            self.assertEqual(calls, [['stop', 'ocrvox.service']])
+            self.assertEqual((data / 'app/reader.py').read_text(), 'updated reader code\n')
+            self.assertTrue(bridge._matches_installed(source / 'reader', data / 'app'))
+            # Running sync again is a no-op (no stop, no backup).
+            self.assertEqual(self.migrate(home, data, source, unit, sync_app=True), ([], []))
+            # If requirements changed (unverified), sync_app never refreshes DATA/app.
+            (source / 'reader/reader.py').write_text('needs new deps\n')
+            with patch.object(runtime_receipt, 'digest', return_value='0' * 64):
+                changed, calls = self.migrate(home, data, source, unit, sync_app=True)
+            self.assertEqual(changed, [])
+            self.assertEqual(calls, [['stop', 'ocrvox.service']])
+            self.assertEqual((data / 'app/reader.py').read_text(), 'updated reader code\n')
+            # From an AppImage, sync_app never overwrites another installation's DATA/app.
+            self.assertEqual(self.migrate(home, data, source, unit, appdir=source, sync_app=True), ([], []))
+            self.assertEqual((data / 'app/reader.py').read_text(), 'updated reader code\n')
+            # A symlinked DATA/app is refused.
+            real_app = home / 'elsewhere-app'; real_app.mkdir()
+            (real_app / 'reader.py').write_text('untouched\n')
+            import shutil
+            shutil.rmtree(data / 'app')
+            (data / 'app').symlink_to(real_app)
+            self.assertEqual(self.migrate(home, data, source, unit, sync_app=True), ([], []))
+            self.assertEqual((real_app / 'reader.py').read_text(), 'untouched\n')
 
     def test_bridge_migrates_before_it_can_reach_or_start_the_reader(self):
         with patch.object(bridge, 'migrate', side_effect=RuntimeError('read-only')), \

@@ -314,7 +314,27 @@ def _without_notice(text):
     return re.sub(r'(?m)^  notify-send .*\n', '', text)
 
 
-def migrate():
+def _is_private_dir(path):
+    """True when `path` is a real directory (not a symlink) owned by this user and not group/other writable."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not (info.st_mode & 0o022)
+
+
+def _app_matches(source_dir, app):
+    for source in app_sources(source_dir):
+        try:
+            target = app / source.name
+            if target.is_symlink() or not target.is_file() or source.read_bytes() != target.read_bytes():
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def migrate(sync_app=False):
     """Puts the entry points earlier releases wrote under the receipt check before anything can
     start the runtime with them: run by the applet and the tray when they start and by the bridge
     before every request. Under the setup lock (held: Busy), and everything is read only after
@@ -324,9 +344,12 @@ def migrate():
     removed, and a managed ocrvox.service gets the current drop-in, whose ExecCondition= and
     ExecStart= replace the unit's, then systemd is reloaded. Whenever this app's drop-in governs
     the service, a reader running without a current receipt is stopped, changed files or not.
+    When `sync_app` is true (install.sh), an already set-up installation whose runtime receipt is
+    still current also refreshes DATA/app from ROOT/reader (stopping any running reader first,
+    backing up replaced files 0600), so code-only updates never ask for setup again.
     From an AppImage, entry points checked against another installation's backend are left
-    alone, and with an unverified runtime the entry points it writes never start (/usr/bin/false).
-    Nothing is started. Returns the names of the files changed."""
+    alone, DATA/app is never synced, and with an unverified runtime the entry points it writes
+    never start (/usr/bin/false). Nothing is started. Returns the names of the files changed."""
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = os.open(DATA / 'setup.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
@@ -334,12 +357,12 @@ def migrate():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Busy() from None
-        return _migrate_locked()
+        return _migrate_locked(sync_app=sync_app)
     finally:
         os.close(lock)
 
 
-def _migrate_locked():
+def _migrate_locked(sync_app=False):
     home = Path.home()
     launcher = home / '.local/bin/simple-reader'
     kokoro = home / '.local/bin/kindle-kokoro-tts'
@@ -400,6 +423,37 @@ def _migrate_locked():
     # keeps running unchecked: stop it (an inactive or unloaded unit, 5, needs nothing).
     if not runtime_verified():
         _systemctl('stop', 'ocrvox.service', allowed=(0, 5))
+    elif sync_app and not appimage and folder is not None:
+        app = DATA / 'app'
+        if _is_private_dir(app) and not _app_matches(ROOT / 'reader', app):
+            _systemctl('stop', 'ocrvox.service', allowed=(0, 5))
+            for source in app_sources(ROOT / 'reader'):
+                target = app / source.name
+                try:
+                    tfd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+                except OSError:
+                    tfd = None
+                if tfd is not None:
+                    try:
+                        info = os.fstat(tfd)
+                        if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid():
+                            backup.mkdir(mode=0o700, parents=True, exist_ok=True)
+                            bfd = os.open(backup / source.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                            with os.fdopen(bfd, 'wb') as out, os.fdopen(tfd, 'rb') as inp:
+                                tfd = None
+                                shutil.copyfileobj(inp, out)
+                    finally:
+                        if tfd is not None:
+                            os.close(tfd)
+                fd, temporary = tempfile.mkstemp(prefix='.app-', dir=app)
+                try:
+                    os.close(fd)
+                    shutil.copy2(source, temporary)
+                    os.replace(temporary, target)
+                except BaseException:
+                    Path(temporary).unlink(missing_ok=True)
+                    raise
+            changed.append('app')
     return changed
 
 
@@ -518,9 +572,10 @@ UMask=0077
 
 if __name__ == '__main__':
     os.umask(0o077)
-    if sys.argv[1:] == ['--migrate']:  # the applet and the tray, when they start
+    if sys.argv[1:] in (['--migrate'], ['--migrate', '--sync-app']):  # install.sh, applet, tray
+        sync_app = '--sync-app' in sys.argv[1:]
         try:
-            changed = migrate()
+            changed = migrate(sync_app=sync_app)
         except Busy:
             sys.exit(0)  # setup writes these files itself; the bridge refuses requests meanwhile
         except Exception as error:
