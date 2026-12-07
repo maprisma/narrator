@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:maprisma_ui/update.dart';
 import 'package:maprisma_ui/window_style.dart';
 
 import 'app_theme.dart';
@@ -38,7 +39,7 @@ Future<void> main() async {
   desktopLook.value = await watcher.read();
   // The saved size before the window shows (it shows with the first frame).
   await appWindow.restore();
-  runApp(SettingsApp(bridge: Bridge(), lookWatcher: watcher));
+  runApp(SettingsApp(bridge: Bridge(), lookWatcher: watcher, startUpdater: true));
 }
 
 class SettingsApp extends StatefulWidget {
@@ -49,6 +50,8 @@ class SettingsApp extends StatefulWidget {
     this.lookWatcher,
     this.onClose,
     this.askRunner,
+    this.updater,
+    this.startUpdater = false,
   });
 
   final Bridge bridge;
@@ -65,12 +68,21 @@ class SettingsApp extends StatefulWidget {
   /// Injectable Ask AI & local LLM runner (tests pass [FakeNarratorAskRunner]).
   final NarratorAskRunner? askRunner;
 
+  /// Injectable self-update controller (tests pass a fake [Updater]).
+  final Updater? updater;
+
+  /// Starts scheduled update checks on mount (false by default so widget tests
+  /// never leak timers or perform network requests).
+  final bool startUpdater;
+
   @override
   State<SettingsApp> createState() => _SettingsAppState();
 }
 
 class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
   late final DesktopTheme _desktop = widget.desktopTheme ?? DesktopTheme();
+  late final Updater _updater;
+  late final bool _ownsUpdater;
   Timer? _lookTimer;
 
   /// Maprisma Settings › App windows: see-through windows for all Maprisma apps (window_style.dart).
@@ -83,6 +95,20 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _ownsUpdater = widget.updater == null;
+    _updater = widget.updater ??
+        Updater(
+          UpdateApp(
+            id: 'narrator',
+            repo: 'maprisma/narrator',
+            assetPrefix: 'Maprisma-Narrator',
+            version: '1.4.9',
+          ),
+          language: activeLanguage,
+        );
+    if (widget.startUpdater) {
+      unawaited(_updater.start());
+    }
     _desktop.start();
     if (widget.lookWatcher != null) {
       WidgetsBinding.instance.addObserver(this);
@@ -103,6 +129,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
     _lookTimer?.cancel();
     _windowStyle?.dispose();
     _windowPlace?.dispose();
+    if (_ownsUpdater) _updater.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -187,6 +214,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
                   onClose: widget.onClose ?? appWindow.close,
                   child: SettingsPage(
                     bridge: widget.bridge,
+                    updater: _updater,
                     askRunner:
                         widget.askRunner ??
                         (widget.lookWatcher != null

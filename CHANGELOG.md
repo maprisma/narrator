@@ -2,6 +2,12 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.9
+
+- Self-update & desktop compatibility hints: wired `maprisma-kit` v0.4.0 (`UpdateHeaderButton` and
+  `UpdateSettingsSection`) in the settings app and `maprisma-kit-rs` v0.3.0 (`update_ui`) in the
+  COSMIC panel applet.
+
 ## 1.4.8
 
 - Setup: `install.sh` (`setup_backend.py --migrate --sync-app`) now refreshes the reader code in

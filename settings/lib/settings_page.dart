@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:maprisma_ui/update.dart';
 
 import 'ai_settings.dart';
 import 'app_look.dart';
@@ -141,16 +142,23 @@ List<Option> options(Object? list) => [
 ];
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.bridge, this.askRunner});
+  const SettingsPage({
+    super.key,
+    required this.bridge,
+    this.askRunner,
+    this.updater,
+  });
 
   final Bridge bridge;
   final NarratorAskRunner? askRunner;
+  final Updater? updater;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _updatesKey = GlobalKey();
   Json _state = {};
   Timer? _timer;
   bool _polling = false;
@@ -621,6 +629,27 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (widget.updater case final updater?)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: UpdateHeaderButton(
+                                updater: updater,
+                                language: activeLanguage,
+                                onOpenSettings: () {
+                                  final ctx = _updatesKey.currentContext;
+                                  if (ctx != null) {
+                                    unawaited(
+                                      Scrollable.ensureVisible(
+                                        ctx,
+                                        duration: const Duration(
+                                          milliseconds: 250,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
                           PrefGroup(
                             title: tr('Language'),
                             children: [
@@ -678,6 +707,14 @@ class _SettingsPageState extends State<SettingsPage> {
                             languages,
                             ready,
                           ),
+                          if (widget.updater case final updater?)
+                            KeyedSubtree(
+                              key: _updatesKey,
+                              child: UpdateSettingsSection(
+                                updater: updater,
+                                language: activeLanguage,
+                              ),
+                            ),
                         ],
                       ),
                     ),
