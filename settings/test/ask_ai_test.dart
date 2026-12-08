@@ -644,6 +644,25 @@ Here are suggestions:
       },
     );
 
+    test('an LM Studio listing such rows is never named "no models"', () async {
+      final server = await router([preset]);
+      addTearDown(server.close);
+      final runner = SystemNarratorAskRunner(
+        home: home.path,
+        environment: {'PATH': '/nonexistent', 'HOME': home.path},
+        configHome: '${home.path}/.config',
+        llamaPort: 0,
+        lmStudioPort: server.port,
+        ollamaPort: 0,
+        catalogOverride: (version: 1, helpers: const []),
+      );
+      final servers = await runner.probeLocalServers();
+      expect(servers.single.name, 'LM Studio');
+      expect(servers.single.models, isEmpty);
+      expect(servers.single.noLoadableModels, isFalse);
+      expect(llamaNoModelsNote(servers), isNull);
+    });
+
     test('no known folder: the note names its model folder', () {
       expect(
         llamaNoModelsNote(const [

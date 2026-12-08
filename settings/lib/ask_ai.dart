@@ -1115,7 +1115,8 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
         names.add(id);
       }
     }
-    final noLoadable =
+    // only llama.cpp's router lists models it cannot load; never name LM Studio so
+    final noLoadable = name == 'llama.cpp' &&
         localServerModelsState(items) == LocalServerModels.notLoadable;
     final folder = noLoadable ? _llamaModelsFolder() : null;
     return DetectedLocalLlmServer(

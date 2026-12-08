@@ -308,6 +308,8 @@ def local_server_model_loadable(row):
     if not isinstance(status, dict):
         return True
     value = status.get('value')
+    if not isinstance(value, str):
+        value = None  # an odd value (a list, a map) is no state, as in the kit
     if value in _LIVE_STATES:
         return True
     if value in _MISSING_STATES:

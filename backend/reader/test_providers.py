@@ -75,6 +75,10 @@ class ProviderTests(unittest.TestCase):
         def row(args=None, value='unloaded', source='preset'):
             return {'id': 'x', 'source': source, 'status': {'value': value, 'args': args or []}}
         self.assertTrue(local_server_model_loadable({'id': 'x'}))
+        # an odd status.value (unhashable) is no state, never a crash (as in the kit)
+        self.assertFalse(local_server_model_loadable({'id': 'x', 'source': 'preset', 'status': {'value': ['odd'], 'args': []}}))
+        self.assertFalse(local_server_model_loadable({'id': 'x', 'status': {'value': {}, 'args': []}}))
+        self.assertTrue(local_server_model_loadable({'id': 'x', 'status': {'value': ['odd'], 'args': ['-m', 'a.gguf']}}))
         self.assertTrue(local_server_model_loadable(row(['-m', 'a.gguf'])))
         self.assertTrue(local_server_model_loadable(row(['--model=a.gguf'])))
         self.assertTrue(local_server_model_loadable(row(['-hf', 'org/repo'])))
