@@ -8,6 +8,7 @@ use i18n::{message, tr};
 #[allow(dead_code)]
 #[path = "../../applet/src/control.rs"]
 mod control;
+mod watcher;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, mpsc};
@@ -50,16 +51,19 @@ fn window_args(payload: &Value) -> Option<&'static [&'static str]> {
         _ => Some(&[]),
     }
 }
-/// Starts the settings window and reaps it when it ends (a `--toggle` ends at once).
+/// Starts the settings window and reaps it when it ends (a `--toggle` ends at once), on the
+/// tray's one thread.
 fn open_window(args: &[&str]) {
-    if let Ok(mut child) = std::process::Command::new(control::sibling("maprisma-narrator"))
+    if let Ok(mut child) = tokio::process::Command::new(control::sibling("maprisma-narrator"))
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
     {
-        std::thread::spawn(move || child.wait());
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
     }
 }
 fn model(s: &Value) -> Vec<Entry> {
@@ -371,15 +375,14 @@ async fn main() -> zbus::Result<()> {
     }
     tokio::spawn(control::migrate());
     tokio::spawn(control::run_desktop_service());
-    let bus = zbus::fdo::DBusProxy::new(&c).await?;
-    let mut owner = String::new();
+    // Registered now and whenever a StatusNotifierWatcher (re)appears (Plasma or the shell
+    // restarted): the bus signals it, nothing is polled.
+    tokio::spawn(watcher::keep_registered(c.clone(), NAME.into()));
     let mut timer = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
         Some(payload)=rx.recv()=>if let Some(args)=window_args(&payload){open_window(args);}else{let next=control::request(payload).await;if let Some(e)=next["error"].as_str(){eprintln!("[Maprisma Narrator] {e}");}else{update(&c,&state,&rev,next).await;}},
         _=timer.tick()=>{
-        let current=bus.get_name_owner("org.kde.StatusNotifierWatcher".try_into().unwrap()).await.map(|s|s.to_string()).unwrap_or_default();
-        if current!=owner {owner.clear();if !current.is_empty(){if let Ok(p)=zbus::Proxy::new(&c,"org.kde.StatusNotifierWatcher","/StatusNotifierWatcher","org.kde.StatusNotifierWatcher").await {if p.call::<_,_,()>("RegisterStatusNotifierItem",&(NAME,)).await.is_ok(){owner=current;}}}}
         // Also refresh labels when the language file changes while the reader is off.
         let snapshot = state.value.lock().await.clone();
         update(&c, &state, &rev, snapshot).await;

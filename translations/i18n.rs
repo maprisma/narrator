@@ -21,21 +21,39 @@ pub fn system_language(env: impl Fn(&str) -> Option<String>) -> String {
         "en".into()
     }
 }
+/// The settings file's path and stamp (modification time, size, inode) when [language] last
+/// read it, with its answer: every `tr` asks, the file is read again only when it changed.
+type LanguageCache = Option<(std::path::PathBuf, Option<(std::time::SystemTime, u64, u64)>, String)>;
+static LANGUAGE: std::sync::Mutex<LanguageCache> = std::sync::Mutex::new(None);
 pub fn language() -> String {
+    use std::os::unix::fs::MetadataExt;
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
-    let choice = std::fs::read_to_string(config.join("maprisma-narrator/settings.json"))
+    let file = config.join("maprisma-narrator/settings.json");
+    let stamp = std::fs::metadata(&file)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
+    let mut cache = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((path, seen, code)) = cache.as_ref()
+        && *path == file
+        && *seen == stamp
+    {
+        return code.clone();
+    }
+    let choice = std::fs::read_to_string(&file)
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v["interface_language"].as_str().map(str::to_owned));
-    match choice {
+    let code = match choice {
         Some(c) if CODES.contains(&c.as_str()) => c,
         _ => system_language(|k| std::env::var(k).ok()),
-    }
+    };
+    *cache = Some((file, stamp, code.clone()));
+    code
 }
 pub fn tr(text: &str) -> &str {
     CATALOGS
