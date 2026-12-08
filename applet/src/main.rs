@@ -284,6 +284,24 @@ struct Narrator {
     skin_open: bool,
     setting_error: bool,
     update: UpdateState,
+    /// settings.json's stamp at the last read (None: never read); the 1 s poll re-reads
+    /// the file only when it changed.
+    settings_stamp: Option<FileStamp>,
+}
+
+/// A file's identity and last change (device, inode, size, mtime in ns); `None` when it is
+/// missing. A different stamp means the file was replaced or written since.
+type FileStamp = Option<(u64, u64, u64, i128)>;
+
+fn file_stamp(file: &std::path::Path) -> FileStamp {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(file).ok()?;
+    Some((
+        m.dev(),
+        m.ino(),
+        m.size(),
+        i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec()),
+    ))
 }
 
 /// App skin, Corners and F12 save a screenshot share the settings window's JSON file.
@@ -428,6 +446,8 @@ enum Message {
     SetShotKey(bool),
     Shot(ShotMsg),
     Update(update_ui::UpdateMsg),
+    /// A background desktop-look refresh finished; the view reads the result itself.
+    LookRefreshed,
 }
 
 impl Narrator {
@@ -800,15 +820,19 @@ impl Narrator {
     }
 
     fn read_look(&mut self) -> Task<Message> {
-        let (screenshot_key, corners, skin) = look_settings();
-        self.screenshot_key = screenshot_key;
-        self.corners = corners;
-        self.skin = skin;
-        corners::set_current(&self.corners);
+        let stamp = file_stamp(&settings_file());
+        if self.settings_stamp != Some(stamp) {
+            self.settings_stamp = Some(stamp);
+            let (screenshot_key, corners, skin) = look_settings();
+            self.screenshot_key = screenshot_key;
+            self.corners = corners;
+            self.skin = skin;
+            corners::set_current(&self.corners);
+        }
         // The desktop's colours and corners (Maprisma Theme can change them any time); the
-        // popup's view reads them (corners::apply), this only re-reads them (at most every 5 s).
-        look::refresh();
-        Task::none()
+        // popup's view reads them (corners::apply, active_theme), this only re-reads them (at
+        // most every 5 s) on a background thread. LookRefreshed then redraws.
+        look::refresh_task(|_changed| Message::LookRefreshed)
     }
 
     fn close_popup(&mut self) -> Task<Message> {
@@ -964,6 +988,9 @@ impl cosmic::Application for Narrator {
                     .shot
                     .update(message, self.screenshot_key, ours, Message::Shot);
             }
+            // The view reads the look itself (active_theme, corners); this message's redraw
+            // is all a change needs, in the popup and on the panel icon.
+            Message::LookRefreshed => {}
             Message::Watched(state) => self.set_reading(state.as_ref()),
             Message::State(state) => {
                 if state.get("error").is_none() {

@@ -5,3 +5,8 @@ resolver = "3"
 [profile.release]
 lto = "thin"
 strip = true
+
+# cosmic-panel pulls cosmic-config from pop-os/libcosmic; use the same
+# maprisma/libcosmic fork as the crates so Cargo.lock has one cosmic-config.
+[patch."https://github.com/pop-os/libcosmic"]
+cosmic-config = { git = "https://github.com/maprisma/libcosmic", rev = "40d534c5d5a463cc473e0c9f01ad2da068b11bcd" }
