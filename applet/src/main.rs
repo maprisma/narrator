@@ -1248,6 +1248,15 @@ impl cosmic::Application for Narrator {
         Task::none()
     }
 
+    // COSMIC Settings' corner radius (and mode/accent) changes: refresh the cached desktop corners.
+    fn system_theme_update(
+        &mut self,
+        _keys: &[&'static str],
+        new_theme: &cosmic::cosmic_theme::Theme,
+    ) -> cosmic::app::Task<Message> {
+        corners::system_theme_update(&self.corners, new_theme, false)
+    }
+
     fn view(&self) -> Element<'_, Message> {
         crate::look::keep_fonts();
         let horizontal = matches!(
