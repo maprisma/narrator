@@ -2,13 +2,17 @@
 //! status area): once at start, and again whenever a watcher appears or is replaced (a panel
 //! restart). The bus tells us through NameOwnerChanged, so nothing is asked every few seconds.
 //! A watcher that does not take the registration (still starting, a passing error) is asked
-//! again after 1, 2, 4 … at most 30 s for as long as it owns the name.
+//! again after 1, 2, 4 … at most 30 s for as long as it owns the name. One try waits at most
+//! [REGISTER_TIMEOUT] (the session connection has no method timeout of its own), and a new owner
+//! cancels a try that is still waiting, so a stalled watcher never holds the tray up.
 use futures_util::StreamExt;
 use std::time::Duration;
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 /// The longest wait between two tries at the same watcher.
 const MAX_WAIT: u64 = 30;
+/// How long one try waits for the watcher's answer.
+const REGISTER_TIMEOUT: Duration = Duration::from_secs(5);
 
 async fn register(connection: &zbus::Connection, owner: &str, item: &str) -> bool {
     let Ok(proxy) = zbus::Proxy::new(connection, owner, "/StatusNotifierWatcher", WATCHER).await else {
@@ -43,18 +47,14 @@ async fn follow(connection: &zbus::Connection, item: &str) -> Option<()> {
     let mut registered = false;
     let mut wait = 0;
     loop {
-        if let Some(current) = owner.as_deref()
-            && !registered
-        {
-            registered = register(connection, current, item).await;
-            wait = if registered { 0 } else { next_wait(wait) };
-        }
-        let retry = async {
-            if owner.is_some() && !registered {
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-            } else {
-                std::future::pending::<()>().await;
-            }
+        // The next try at the current owner (after `wait` s), raced against owner changes below.
+        let target = owner.clone().filter(|_| !registered);
+        let attempt = async move {
+            let Some(target) = target else {
+                return std::future::pending::<bool>().await;
+            };
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            tokio::time::timeout(REGISTER_TIMEOUT, register(connection, &target, item)).await.unwrap_or(false)
         };
         tokio::select! {
             signal = changes.next() => {
@@ -65,7 +65,10 @@ async fn follow(connection: &zbus::Connection, item: &str) -> Option<()> {
                     wait = 0;
                 }
             }
-            _ = retry => {}
+            ok = attempt => {
+                registered = ok;
+                wait = if ok { 0 } else { next_wait(wait) };
+            }
         }
     }
 }
