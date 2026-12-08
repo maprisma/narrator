@@ -32,6 +32,7 @@ class AskAiCard extends StatefulWidget {
     required this.onDismissTokenHintForever,
     required this.onRefreshHelpers,
     required this.onRunAction,
+    this.localServers = const [],
   });
 
   final NarratorAskRunner runner;
@@ -44,6 +45,10 @@ class AskAiCard extends StatefulWidget {
   final VoidCallback onDismissTokenHintForever;
   final VoidCallback onRefreshHelpers;
   final ValueChanged<NarratorAiAction> onRunAction;
+
+  /// The running local model servers ([NarratorAskRunner.probeLocalServers]): a llama.cpp
+  /// server without loadable models is shown as not ready ([llamaNoModelsNote]).
+  final List<DetectedLocalLlmServer> localServers;
 
   @override
   State<AskAiCard> createState() => _AskAiCardState();
@@ -171,6 +176,7 @@ class _AskAiCardState extends State<AskAiCard> {
     );
     final chosenMissing =
         active == null && chosenId.isNotEmpty && !widget.loadingHelpers;
+    final llamaNote = llamaNoModelsNote(widget.localServers);
 
     return PrefGroup(
       key: const ValueKey('narrator-ask-ai-group'),
@@ -200,6 +206,17 @@ class _AskAiCardState extends State<AskAiCard> {
                 onSelectHelper: widget.onSelectHelper,
                 onRefresh: widget.onRefreshHelpers,
               ),
+
+              if (llamaNote != null) ...[
+                const SizedBox(height: AppSpace.sm),
+                Text(
+                  llamaNote,
+                  key: const ValueKey('narrator-ask-ai-llama-no-models'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
 
               if (chosenMissing) ...[
                 const SizedBox(height: AppSpace.sm),
@@ -692,6 +709,20 @@ class _HelperSelectorBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// `llama.cpp is running — no models in <folder> yet.` for the first running llama.cpp
+/// server in [servers] whose models (models.ini presets) cannot be loaded; `null` when
+/// there is none. Such a server gives no helper and Automatic skips it.
+String? llamaNoModelsNote(Iterable<DetectedLocalLlmServer> servers) {
+  for (final s in servers) {
+    if (!s.noLoadableModels) continue;
+    final folder = s.modelsFolder;
+    return trf('llama.cpp is running — no models in {0} yet.', [
+      folder == null || folder.isEmpty ? tr('its model folder') : folder,
+    ]);
+  }
+  return null;
 }
 
 /// Where a question to [h] goes and that it may go further: shown before every Ask.

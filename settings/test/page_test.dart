@@ -577,6 +577,78 @@ void main() {
   );
 
   testWidgets(
+    'llama.cpp without loadable models: not ready in Translation and Ask AI, no chip',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final runner = FakeNarratorAskRunner(
+        localServers: const [
+          DetectedLocalLlmServer(
+            name: 'llama.cpp',
+            endpoint: 'http://127.0.0.1:8080/v1',
+            models: [],
+            noLoadableModels: true,
+            modelsFolder: '~/models',
+          ),
+        ],
+      );
+      final bridge = FakeBridge({
+        'status': 'Ready',
+        'enabled': false,
+        'backend_ready': true,
+        'setup_busy': false,
+        'nllb_ready': false,
+        'translator_key_ready': true,
+        'checks': [
+          {'ok': true},
+        ],
+        'languages': [
+          {'value': 'en', 'label': 'English'},
+          {'value': 'de', 'label': 'German · Deutsch'},
+        ],
+        'settings': {
+          'language': 'en',
+          'translate_to': 'de',
+          'translator': 'nllb',
+          'provider': 'Local',
+        },
+      });
+
+      await tester.pumpWidget(SettingsApp(bridge: bridge, askRunner: runner));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('LLM server'));
+      await tester.pumpAndSettle();
+
+      const note = 'llama.cpp is running — no models in ~/models yet.';
+      final translation = find.byKey(
+        const ValueKey('detected-server-llama.cpp'),
+      );
+      expect(translation, findsOneWidget);
+      expect(tester.widget(translation), isA<Text>());
+      expect((tester.widget(translation) as Text).data, note);
+      expect(
+        find
+            .byType(ActionChip)
+            .evaluate()
+            .where(
+              (e) =>
+                  e.widget.key == const ValueKey('detected-server-llama.cpp'),
+            ),
+        isEmpty,
+      );
+      final askAi = find.byKey(
+        const ValueKey('narrator-ask-ai-llama-no-models'),
+      );
+      expect(askAi, findsOneWidget);
+      expect((tester.widget(askAi) as Text).data, note);
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'simplified Translation UI supports Offline NLLB-200 and Local/Custom LLM with detected servers and manual fields',
     (tester) async {
       tester.view.physicalSize = const Size(720, 3200);

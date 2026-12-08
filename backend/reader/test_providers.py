@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import online_provider
-from online_provider import endpoint_url, store_token, saved_token, synthesize, list_models, api_request, loopback_owned_by_user
+from online_provider import endpoint_url, store_token, saved_token, synthesize, list_models, api_request, loopback_owned_by_user, local_server_model_loadable
 from online_provider import loopback_addresses
 from install_kokoro import ASSETS, download_asset
 from reader import available_voices
@@ -58,6 +58,39 @@ class ProviderTests(unittest.TestCase):
             models = list_models('https://provider.test', '')
         self.assertEqual(len(models), 200)
         self.assertNotIn('x' * 300, models)
+
+    def test_models_endpoint_skips_llama_presets_without_a_model_file(self):
+        preset = {'id': 'qwen-preset', 'source': 'preset',
+                  'status': {'value': 'unloaded', 'args': ['llama-server', '--ctx-size', '8192']}}
+        found = {'id': 'gemma', 'source': 'models_dir',
+                 'status': {'value': 'unloaded', 'args': ['llama-server', '--model', '/m/gemma.gguf']}}
+        body = json.dumps({'data': [preset]}).encode()
+        with patch('online_provider.api_request', return_value=body):
+            self.assertEqual(list_models('http://127.0.0.1:8080/v1', ''), [])
+        body = json.dumps({'data': [preset, found, {'id': 'plain'}]}).encode()
+        with patch('online_provider.api_request', return_value=body):
+            self.assertEqual(list_models('http://127.0.0.1:8080/v1', ''), ['gemma', 'plain'])
+
+    def test_local_server_model_loadable_matches_the_kit_rule(self):
+        def row(args=None, value='unloaded', source='preset'):
+            return {'id': 'x', 'source': source, 'status': {'value': value, 'args': args or []}}
+        self.assertTrue(local_server_model_loadable({'id': 'x'}))
+        self.assertTrue(local_server_model_loadable(row(['-m', 'a.gguf'])))
+        self.assertTrue(local_server_model_loadable(row(['--model=a.gguf'])))
+        self.assertTrue(local_server_model_loadable(row(['-hf', 'org/repo'])))
+        self.assertTrue(local_server_model_loadable(row(['--gpt-oss-20b-default'])))
+        self.assertTrue(local_server_model_loadable(row(['--fim-qwen-7b-spec'])))
+        self.assertTrue(local_server_model_loadable(row(value='loaded')))
+        self.assertTrue(local_server_model_loadable(row(source='models_dir')))
+        self.assertFalse(local_server_model_loadable(row()))
+        self.assertFalse(local_server_model_loadable(row(['--spec-default'])))
+        self.assertFalse(local_server_model_loadable(row(['--default'])))
+        self.assertFalse(local_server_model_loadable(row(['-m', '  '])))
+        self.assertFalse(local_server_model_loadable(row(['-m', '--port'])))
+        self.assertFalse(local_server_model_loadable(row(['--model='])))
+        self.assertFalse(local_server_model_loadable(row(['--alias', '--model', 'x'])))
+        self.assertFalse(local_server_model_loadable(row(['--alias', '--gpt-oss-20b-default'])))
+        self.assertFalse(local_server_model_loadable(row(['-m', 'a.gguf'], value='download_failed', source='models_dir')))
 
     def test_authentication_is_header_only_and_api_path_is_normalized(self):
         with patch('online_provider.urllib.request.build_opener') as build:

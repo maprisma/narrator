@@ -356,5 +356,7 @@
   "LLM server": "Server LLM",
   "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un server compatibile con OpenAI con /v1/audio/speech e uscita WAV. Riceve il testo letto e può addebitare la sintesi vocale.",
   "Find models, Test and Use send text to {0}.": "Cerca modelli, Prova e Usa inviano testo a {0}.",
-  "Apply and Find models send text to {0}.": "Applica e Cerca modelli inviano testo a {0}."
+  "Apply and Find models send text to {0}.": "Applica e Cerca modelli inviano testo a {0}.",
+  "llama.cpp is running — no models in {0} yet.": "llama.cpp è in esecuzione — ancora nessun modello nella cartella {0}.",
+  "its model folder": "dei modelli"
 }

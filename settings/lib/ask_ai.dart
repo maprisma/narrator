@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'ai_settings.dart';
 import 'bridge.dart' show Json;
 import 'loopback_owner.dart';
+import 'screenshot.dart' show homeShort;
 
 /// Maximum duration for a single Ask AI request.
 const Duration narratorAskTimeout = Duration(seconds: 180);
@@ -62,11 +63,22 @@ class DetectedLocalLlmServer {
     required this.name,
     required this.endpoint,
     required this.models,
+    this.noLoadableModels = false,
+    this.modelsFolder,
   });
 
   final String name;
   final String endpoint;
+
+  /// Only models the server can load ([loadableLocalServerModels]).
   final List<String> models;
+
+  /// A llama.cpp server that lists models (presets in models.ini) of which none can be
+  /// loaded: not ready, the app says `llama.cpp is running — no models in <folder> yet`.
+  final bool noLoadableModels;
+
+  /// The llama.cpp models folder ([llamaModelsDir]) with `~` for home, if it is known.
+  final String? modelsFolder;
 
   @override
   bool operator ==(Object other) =>
@@ -74,10 +86,18 @@ class DetectedLocalLlmServer {
       (other is DetectedLocalLlmServer &&
           other.name == name &&
           other.endpoint == endpoint &&
+          other.noLoadableModels == noLoadableModels &&
+          other.modelsFolder == modelsFolder &&
           _listEquals(other.models, models));
 
   @override
-  int get hashCode => Object.hash(name, endpoint, Object.hashAll(models));
+  int get hashCode => Object.hash(
+    name,
+    endpoint,
+    noLoadableModels,
+    modelsFolder,
+    Object.hashAll(models),
+  );
 }
 
 bool _listEquals(List<String> a, List<String> b) {
@@ -1087,16 +1107,23 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     if (items is! List) return null;
     final names = <String>[];
     final seen = <String>{};
-    for (final item in items.whereType<Map>()) {
+    // A llama.cpp router also lists models.ini presets that have no model file: only
+    // loadable rows count.
+    for (final item in loadableLocalServerModels(items)) {
       final id = '${item['id'] ?? ''}'.trim();
       if (isValidLocalChatModel(id) && seen.add(id)) {
         names.add(id);
       }
     }
+    final noLoadable =
+        localServerModelsState(items) == LocalServerModels.notLoadable;
+    final folder = noLoadable ? _llamaModelsFolder() : null;
     return DetectedLocalLlmServer(
       name: name,
       endpoint: 'http://127.0.0.1:$port/v1',
       models: List.unmodifiable(names),
+      noLoadableModels: noLoadable,
+      modelsFolder: folder,
     );
   }
 
@@ -1221,7 +1248,9 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     if (items is! List) return const [];
     final out = <NarratorAiHelper>[];
     final seen = <String>{};
-    for (final item in items.whereType<Map>()) {
+    // Only models the server can load become helpers: a llama.cpp router also lists
+    // models.ini presets without a model file, and Automatic must never pick one.
+    for (final item in loadableLocalServerModels(items)) {
       final id = '${item['id'] ?? ''}'.trim();
       if (!isValidLocalChatModel(id) || !seen.add(id)) continue;
       out.add(
@@ -1238,6 +1267,12 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       );
     }
     return out;
+  }
+
+  /// The llama.cpp models folder ([llamaModelsDir]) with `~` for home; `null` if unknown.
+  String? _llamaModelsFolder() {
+    final dir = llamaModelsDir(configHome: configHome, env: environment);
+    return dir == null ? null : homeShort(dir, environment);
   }
 
   Future<Object?> _probeLoopbackJson(int port, String path) async {

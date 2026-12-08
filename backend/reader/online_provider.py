@@ -255,12 +255,77 @@ def store_token(path, endpoint, token, remember):
         Path(temp).unlink(missing_ok=True)
 
 
+# A llama.cpp router (`llama-server --models-preset models.ini`) lists every models.ini section in
+# /v1/models, also when no model file exists for it. Same rule as maprisma_core_kit's
+# localServerModelLoadable (kit v0.4.3); nothing here downloads a model.
+_MODEL_FLAGS = {'-m', '--model', '-hf', '-hfr', '--hf-repo', '-mu', '--model-url', '-dr', '--docker-repo'}
+_ALIAS_FLAGS = {'-a', '--alias'}
+_LIVE_STATES = {'loaded', 'loading', 'sleeping'}
+_MISSING_STATES = {'incomplete', 'downloading', 'download_failed', 'failed'}
+
+
+def _model_value(value):
+    return isinstance(value, str) and bool(value.strip()) and not value.strip().startswith('-')
+
+
+def _shortcut_flag(arg):
+    """A built-in model shortcut (`--gpt-oss-20b-default`, `--fim-qwen-7b-spec`); not `--spec-default`."""
+    if not arg.startswith('--') or arg == '--spec-default':
+        return False
+    stem = arg[2:]
+    if stem.endswith('-default'):
+        return len(stem) > len('-default')
+    return stem.startswith('fim-') and stem.endswith('-spec')
+
+
+def _names_model(args):
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if isinstance(arg, str):
+            if arg in _ALIAS_FLAGS:
+                i += 2  # its value is a name, never a flag
+                continue
+            if _shortcut_flag(arg):
+                return True
+            if arg in _MODEL_FLAGS:
+                if i + 1 < len(args) and _model_value(args[i + 1]):
+                    return True
+            else:
+                eq = arg.find('=')
+                if eq > 0 and arg[:eq] in _MODEL_FLAGS and _model_value(arg[eq + 1:]):
+                    return True
+        i += 1
+    return False
+
+
+def local_server_model_loadable(row):
+    """Whether a /v1/models row can be loaded: no `status` map → yes (single-model servers, LM
+    Studio, Ollama); `status.value` loaded/loading/sleeping → yes, incomplete/downloading/
+    download_failed/failed → no; else yes when `status.args` names a model or `source` is a
+    non-empty string other than 'preset' (e.g. 'models_dir')."""
+    status = row.get('status')
+    if not isinstance(status, dict):
+        return True
+    value = status.get('value')
+    if value in _LIVE_STATES:
+        return True
+    if value in _MISSING_STATES:
+        return False
+    args = status.get('args')
+    if isinstance(args, list) and _names_model(args):
+        return True
+    source = row.get('source')
+    return isinstance(source, str) and bool(source) and source != 'preset'
+
+
 def list_models(endpoint, token):
     data = json.loads(api_request(endpoint, '/models', token, limit=2 * 1024 * 1024))
     if not isinstance(data, dict) or not isinstance(data.get('data', []), list):
         raise ValueError('Provider returned no model list')
     return sorted({item['id'] for item in data.get('data', [])
-                   if isinstance(item, dict) and isinstance(item.get('id'), str) and len(item['id']) <= 256})[:200]
+                   if isinstance(item, dict) and isinstance(item.get('id'), str) and len(item['id']) <= 256
+                   and local_server_model_loadable(item)})[:200]
 
 
 def synthesize(config, token, text, output):

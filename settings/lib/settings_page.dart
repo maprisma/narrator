@@ -855,6 +855,7 @@ class _SettingsPageState extends State<SettingsPage> {
         unawaited(_probeLocalServers());
       },
       onRunAction: (action) => unawaited(_runAiAction(action)),
+      localServers: _detectedLocalServers,
     );
   }
 
@@ -1476,30 +1477,41 @@ class _SettingsPageState extends State<SettingsPage> {
                       runSpacing: AppSpace.xs,
                       children: [
                         for (final srv in _detectedLocalServers)
-                          ActionChip(
-                            key: ValueKey('detected-server-${srv.name}'),
-                            visualDensity: VisualDensity.compact,
-                            avatar: Icon(
-                              Icons.circle,
-                              size: 10,
-                              color: colors.ok,
+                          if (srv.noLoadableModels)
+                            // llama.cpp lists models.ini presets without a model
+                            // file: not ready, nothing to pick.
+                            Text(
+                              llamaNoModelsNote([srv])!,
+                              key: ValueKey('detected-server-${srv.name}'),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            )
+                          else
+                            ActionChip(
+                              key: ValueKey('detected-server-${srv.name}'),
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(
+                                Icons.circle,
+                                size: 10,
+                                color: colors.ok,
+                              ),
+                              label: Text(
+                                srv.models.isEmpty
+                                    ? srv.name
+                                    : trf('{0} ({1})', [
+                                        srv.name,
+                                        srv.models.length,
+                                      ]),
+                              ),
+                              onPressed: () {
+                                _translatorEndpoint.text = srv.endpoint;
+                                if (_translatorModel.text.trim().isEmpty &&
+                                    srv.models.isNotEmpty) {
+                                  _translatorModel.text = srv.models.first;
+                                }
+                              },
                             ),
-                            label: Text(
-                              srv.models.isEmpty
-                                  ? srv.name
-                                  : trf('{0} ({1})', [
-                                      srv.name,
-                                      srv.models.length,
-                                    ]),
-                            ),
-                            onPressed: () {
-                              _translatorEndpoint.text = srv.endpoint;
-                              if (_translatorModel.text.trim().isEmpty &&
-                                  srv.models.isNotEmpty) {
-                                _translatorModel.text = srv.models.first;
-                              }
-                            },
-                          ),
                       ],
                     ),
                   ] else ...[

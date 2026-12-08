@@ -78,7 +78,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "LLM server",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.",
     "Find models, Test and Use send text to {0}.": "Find models, Test and Use send text to {0}.",
-    "Apply and Find models send text to {0}.": "Apply and Find models send text to {0}."
+    "Apply and Find models send text to {0}.": "Apply and Find models send text to {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp is running — no models in {0} yet.",
+    "its model folder": "its model folder"
   },
   "de": {
     "Language": "Sprache",
@@ -438,7 +440,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "LLM-Server",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Ein OpenAI-kompatibler Server mit /v1/audio/speech und WAV-Ausgabe. Er erhält den vorgelesenen Text und kann Sprache berechnen.",
     "Find models, Test and Use send text to {0}.": "Modelle suchen, Testen und Verwenden senden Text an {0}.",
-    "Apply and Find models send text to {0}.": "Anwenden und Modelle suchen senden Text an {0}."
+    "Apply and Find models send text to {0}.": "Anwenden und Modelle suchen senden Text an {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp läuft – noch keine Modelle in {0}.",
+    "its model folder": "seinem Modellordner"
   },
   "fr": {
     "Language": "Langue",
@@ -798,7 +802,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "Serveur LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un serveur compatible OpenAI avec /v1/audio/speech et sortie WAV. Il reçoit le texte lu et peut facturer la synthèse vocale.",
     "Find models, Test and Use send text to {0}.": "Rechercher des modèles, Tester et Utiliser envoient du texte à {0}.",
-    "Apply and Find models send text to {0}.": "Appliquer et Rechercher des modèles envoient du texte à {0}."
+    "Apply and Find models send text to {0}.": "Appliquer et Rechercher des modèles envoient du texte à {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp est lancé — aucun modèle dans {0} pour l'instant.",
+    "its model folder": "son dossier de modèles"
   },
   "es": {
     "Language": "Idioma",
@@ -1158,7 +1164,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "Servidor LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un servidor compatible con OpenAI con /v1/audio/speech y salida WAV. Recibe el texto leído y puede cobrar por la voz.",
     "Find models, Test and Use send text to {0}.": "Buscar modelos, Probar y Usar envían texto a {0}.",
-    "Apply and Find models send text to {0}.": "Aplicar y Buscar modelos envían texto a {0}."
+    "Apply and Find models send text to {0}.": "Aplicar y Buscar modelos envían texto a {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp se está ejecutando — todavía no hay modelos en {0}.",
+    "its model folder": "su carpeta de modelos"
   },
   "it": {
     "Language": "Lingua",
@@ -1518,7 +1526,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "Server LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Un server compatibile con OpenAI con /v1/audio/speech e uscita WAV. Riceve il testo letto e può addebitare la sintesi vocale.",
     "Find models, Test and Use send text to {0}.": "Cerca modelli, Prova e Usa inviano testo a {0}.",
-    "Apply and Find models send text to {0}.": "Applica e Cerca modelli inviano testo a {0}."
+    "Apply and Find models send text to {0}.": "Applica e Cerca modelli inviano testo a {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp è in esecuzione — ancora nessun modello nella cartella {0}.",
+    "its model folder": "dei modelli"
   },
   "pt": {
     "Language": "Idioma",
@@ -1878,7 +1888,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "Servidor LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Um servidor compatível com OpenAI com /v1/audio/speech e saída WAV. Recebe o texto lido e pode cobrar pela voz.",
     "Find models, Test and Use send text to {0}.": "Procurar modelos, Testar e Usar enviam texto para {0}.",
-    "Apply and Find models send text to {0}.": "Aplicar e Procurar modelos enviam texto para {0}."
+    "Apply and Find models send text to {0}.": "Aplicar e Procurar modelos enviam texto para {0}.",
+    "llama.cpp is running — no models in {0} yet.": "O llama.cpp está em execução — ainda não há modelos em {0}.",
+    "its model folder": "sua pasta de modelos"
   },
   "nl": {
     "Language": "Taal",
@@ -2238,7 +2250,9 @@ const translations = <String, Map<String, String>>{
     "LLM server": "LLM-server",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Een OpenAI-compatibele server met /v1/audio/speech en WAV-uitvoer. Hij ontvangt de voorgelezen tekst en kan kosten rekenen voor spraak.",
     "Find models, Test and Use send text to {0}.": "Modellen zoeken, Testen en Gebruiken sturen tekst naar {0}.",
-    "Apply and Find models send text to {0}.": "Toepassen en Modellen zoeken sturen tekst naar {0}."
+    "Apply and Find models send text to {0}.": "Toepassen en Modellen zoeken sturen tekst naar {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp draait — nog geen modellen in {0}.",
+    "its model folder": "zijn modelmap"
   },
   "pl": {
     "Language": "Język",
@@ -2598,6 +2612,8 @@ const translations = <String, Map<String, String>>{
     "LLM server": "Serwer LLM",
     "An OpenAI-compatible server with /v1/audio/speech and WAV output. It receives the text being read and may charge for speech.": "Serwer zgodny z OpenAI z /v1/audio/speech i wyjściem WAV. Otrzymuje czytany tekst i może pobierać opłaty za mowę.",
     "Find models, Test and Use send text to {0}.": "Znajdź modele, Przetestuj i Użyj wysyłają tekst do {0}.",
-    "Apply and Find models send text to {0}.": "Zastosuj i Znajdź modele wysyłają tekst do {0}."
+    "Apply and Find models send text to {0}.": "Zastosuj i Znajdź modele wysyłają tekst do {0}.",
+    "llama.cpp is running — no models in {0} yet.": "llama.cpp działa — w {0} nie ma jeszcze modeli.",
+    "its model folder": "jego folderze modeli"
   }
 };

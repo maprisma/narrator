@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma_narrator/ai_settings.dart';
 import 'package:maprisma_narrator/ask_ai.dart';
+import 'package:maprisma_narrator/ask_ai_view.dart';
 
 void main() {
   group('ai_settings.dart', () {
@@ -548,6 +549,113 @@ Here are suggestions:
       expect(detected[1].name, 'Ollama');
       expect(detected[1].endpoint, 'http://127.0.0.1:${ollamaServer.port}/v1');
       expect(detected[1].models, ['qwen3:8b']);
+    });
+  });
+  group('ask_ai.dart · only loadable llama.cpp models count', () {
+    final preset = {
+      'id': 'qwen-preset',
+      'source': 'preset',
+      'status': {
+        'value': 'unloaded',
+        'args': ['llama-server', '--ctx-size', '8192'],
+      },
+    };
+    final found = {
+      'id': 'gemma-3',
+      'source': 'models_dir',
+      'status': {
+        'value': 'unloaded',
+        'args': ['llama-server', '--model', '/m/gemma-3.gguf'],
+      },
+    };
+
+    // A fake llama.cpp router on a free port (never the real :8080).
+    Future<HttpServer> router(List<Map<String, Object>> rows) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        await req.drain<void>();
+        if (req.uri.path == '/v1/models') {
+          req.response
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'data': rows}));
+        } else {
+          req.response.statusCode = 404;
+        }
+        await req.response.close();
+      });
+      return server;
+    }
+
+    late Directory home;
+    setUp(() {
+      home = Directory.systemTemp.createTempSync('narrator-llama-');
+      Directory('${home.path}/.config/llama.cpp').createSync(recursive: true);
+      File('${home.path}/.config/llama.cpp/server.env')
+          .writeAsStringSync('LLAMA_ARG_MODELS_DIR=~/models\n');
+    });
+    tearDown(() => home.deleteSync(recursive: true));
+
+    SystemNarratorAskRunner runnerFor(int llamaPort) => SystemNarratorAskRunner(
+      home: home.path,
+      environment: {'PATH': '/nonexistent', 'HOME': home.path},
+      configHome: '${home.path}/.config',
+      llamaPort: llamaPort,
+      lmStudioPort: 0,
+      ollamaPort: 0,
+      catalogOverride: (version: 1, helpers: const []),
+    );
+
+    test('presets without a model file: no llama helper, Automatic skips llama.cpp', () async {
+      final server = await router([preset]);
+      addTearDown(server.close);
+      final runner = runnerFor(server.port);
+      final helpers = await runner.discoverHelpers();
+      expect(helpers.where((h) => h.id.startsWith('llama:')), isEmpty);
+      expect(resolveNarratorAiHelper(helpers: helpers), isNull);
+
+      final servers = await runner.probeLocalServers();
+      expect(servers, hasLength(1));
+      expect(servers.single.models, isEmpty);
+      expect(servers.single.noLoadableModels, isTrue);
+      expect(servers.single.modelsFolder, '~/models');
+      expect(
+        llamaNoModelsNote(servers),
+        'llama.cpp is running — no models in ~/models yet.',
+      );
+    });
+
+    test(
+      'a models_dir model becomes the llama helper Automatic picks',
+      () async {
+        final server = await router([preset, found]);
+        addTearDown(server.close);
+        final runner = runnerFor(server.port);
+        final helpers = await runner.discoverHelpers();
+        expect(
+          helpers.where((h) => h.id.startsWith('llama:')).map((h) => h.id),
+          ['llama:gemma-3'],
+        );
+        expect(resolveNarratorAiHelper(helpers: helpers)?.id, 'llama:gemma-3');
+
+        final servers = await runner.probeLocalServers();
+        expect(servers.single.models, ['gemma-3']);
+        expect(servers.single.noLoadableModels, isFalse);
+        expect(llamaNoModelsNote(servers), isNull);
+      },
+    );
+
+    test('no known folder: the note names its model folder', () {
+      expect(
+        llamaNoModelsNote(const [
+          DetectedLocalLlmServer(
+            name: 'llama.cpp',
+            endpoint: 'http://127.0.0.1:8080/v1',
+            models: [],
+            noLoadableModels: true,
+          ),
+        ]),
+        'llama.cpp is running — no models in its model folder yet.',
+      );
     });
   });
 }
