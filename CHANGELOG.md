@@ -2,6 +2,10 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.10
+
+- Shared maprisma-kit 0.4.1 (performance fixes for watchers, Hyprland polling and look parsing) and a lighter bar/tray helper.
+
 ## 1.4.9
 
 - Self-update & desktop compatibility hints: wired `maprisma-kit` v0.4.0 (`UpdateHeaderButton` and

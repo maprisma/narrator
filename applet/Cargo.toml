@@ -1,6 +1,6 @@
 [package]
 name = "maprisma-narrator-applet"
-version = "1.4.9"
+version = "1.4.10"
 edition = "2024"
 license = "MIT"
 description = "COSMIC panel applet for Maprisma Narrator: start, pause and stop reading aloud"

@@ -3276,7 +3276,7 @@ dependencies = [
 
 [[package]]
 name = "maprisma-narrator-applet"
-version = "1.4.9"
+version = "1.4.10"
 dependencies = [
  "libcosmic",
  "maprisma-kit",
