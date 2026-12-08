@@ -102,7 +102,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
             id: 'narrator',
             repo: 'maprisma/narrator',
             assetPrefix: 'Maprisma-Narrator',
-            version: '1.4.10',
+            version: '1.4.11',
           ),
           language: activeLanguage,
         );

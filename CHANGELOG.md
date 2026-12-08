@@ -2,6 +2,10 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.11
+
+- Bar applet on Rust maprisma-kit 0.3.1 (look refresh off the UI thread) and its corners now follow COSMIC theme changes.
+
 ## 1.4.10
 
 - Shared maprisma-kit 0.4.1 (performance fixes for watchers, Hyprland polling and look parsing) and a lighter bar/tray helper.
