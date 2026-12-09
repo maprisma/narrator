@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maprisma_ui/update.dart';
 import 'package:maprisma_ui/window_style.dart';
+import 'package:maprisma_ui/errors.dart' show installMaprismaErrorHandlers;
 
 import 'app_theme.dart';
 import 'ask_ai.dart';
@@ -34,6 +35,7 @@ final appWindow = AppWindow(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installMaprismaErrorHandlers(appId: 'maprisma-narrator');
   // The desktop's palette before the first frame: no flash of Material's colours.
   final watcher = DesktopLookWatcher();
   desktopLook.value = await watcher.read();
