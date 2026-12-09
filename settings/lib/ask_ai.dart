@@ -10,25 +10,18 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:maprisma_core_kit/ai.dart';
-import 'package:maprisma_core_kit/files.dart'
-    show
-        chmodPath,
-        createPrivateTempDirectory,
-        readRegularBytes,
-        whichCommand,
-        xdgConfigHome;
-import 'package:maprisma_core_kit/process.dart';
+import 'package:maprisma_core_kit/files.dart' show whichCommand, xdgConfigHome;
 import 'package:path/path.dart' as p;
 
 import 'ai_settings.dart';
 import 'bridge.dart' show Json;
 import 'loopback_owner.dart';
 import 'screenshot.dart' show homeShort;
+
+export 'package:maprisma_core_kit/ai.dart' show isValidLocalChatModel;
 
 /// Maximum duration for a single Ask AI request.
 const Duration narratorAskTimeout = Duration(seconds: 180);
@@ -42,9 +35,6 @@ const int narratorAskMaxAnswerChars = 20000;
 /// Short loopback HTTP probe timeout for discovering local LLM servers.
 const Duration narratorLocalProbeTimeout = Duration(milliseconds: 800);
 
-const int _agentFileMaxBytes = 256 * 1024 * 1024;
-const int _workMaxBytes = 64 * 1024 * 1024;
-const int _jailTmpfsBytes = 64 * 1024 * 1024;
 const int _maxActionCount = 8;
 const int _maxLabelChars = 80;
 
@@ -700,198 +690,8 @@ String buildNarratorAiPrompt({
 
 // --- CLI helper definitions & hardened argv ----------------------------------
 
-typedef _CliHelperSpec = ({
-  String id,
-  String name,
-  List<String> argv,
-  List<String> files,
-  List<String> env,
-  String note,
-  ({List<String> fresh, List<String> keep})? jail,
-  CatalogHelper? catalog,
-  bool verified,
-});
-
-const List<String> _codexDisabledFeatures = [
-  'shell_tool',
-  'unified_exec',
-  'shell_snapshot',
-  'code_mode_host',
-  'view_image',
-  'image_generation',
-  'browser_use',
-  'computer_use',
-  'multi_agent',
-  'sleep_tool',
-  'goals',
-  'tool_suggest',
-  'apps',
-  'plugins',
-  'hooks',
-];
-
-const Map<String, List<String>> _catalogProviderEnv = {
-  'gemini': [
-    'GEMINI_API_KEY',
-    'GOOGLE_API_KEY',
-    'GOOGLE_CLOUD_PROJECT',
-    'GOOGLE_CLOUD_LOCATION',
-    'GOOGLE_GENAI_USE_VERTEXAI',
-  ],
-  'agy': ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
-  'cursor-agent': ['CURSOR_API_KEY'],
-  'copilot': ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'],
-  'grok': ['XAI_API_KEY', 'GROK_API_KEY'],
-  'omp': [
-    'ANTHROPIC_API_KEY',
-    'OPENAI_API_KEY',
-    'GEMINI_API_KEY',
-    'OPENROUTER_API_KEY',
-  ],
-  'openclaw': ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY'],
-};
-
-const List<String> _passedBaseEnv = [
-  'PATH',
-  'LANG',
-  'LC_ALL',
-  'LC_MESSAGES',
-  'LC_CTYPE',
-  'TERM',
-  'USER',
-  'LOGNAME',
-  'TZ',
-  'HTTPS_PROXY',
-  'HTTP_PROXY',
-  'NO_PROXY',
-  'ALL_PROXY',
-  'https_proxy',
-  'http_proxy',
-  'no_proxy',
-  'all_proxy',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-];
-
-List<_CliHelperSpec> _ownCliHelpers() => [
-  (
-    id: 'claude',
-    name: 'Claude Code',
-    argv: const [
-      'claude',
-      '-p',
-      '--tools',
-      '',
-      '--strict-mcp-config',
-      '--no-session-persistence',
-      '--disable-slash-commands',
-      '--output-format',
-      'text',
-      '--settings',
-      '{"disableAllHooks":true}',
-    ],
-    files: const ['.claude/.credentials.json'],
-    env: const ['ANTHROPIC_API_KEY'],
-    note: 'No tools: only reads what Maprisma Narrator sends.',
-    jail: null,
-    catalog: null,
-    verified: true,
-  ),
-  (
-    id: 'codex',
-    name: 'Codex',
-    argv: [
-      'codex',
-      'exec',
-      '--sandbox',
-      'read-only',
-      '--skip-git-repo-check',
-      '--ephemeral',
-      '--ignore-user-config',
-      '--ignore-rules',
-      '-c',
-      'web_search="disabled"',
-      for (final f in _codexDisabledFeatures) ...['--disable', f],
-      '--output-last-message',
-      '{answer}',
-      '-',
-    ],
-    files: const ['.codex/auth.json'],
-    env: const ['OPENAI_API_KEY'],
-    note: 'Read-only sandbox with tools and web search disabled.',
-    jail: (fresh: const ['.codex'], keep: const ['.codex/auth.json']),
-    catalog: null,
-    verified: true,
-  ),
-  (
-    id: 'pi',
-    name: 'pi',
-    argv: const [
-      'pi',
-      '-p',
-      '--no-session',
-      '--no-tools',
-      '--no-mcp',
-      '--no-extensions',
-      '--no-context-files',
-      '--no-approve',
-    ],
-    files: const ['.pi/agent/auth.json'],
-    env: const ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'],
-    note: 'No tools, MCP servers, extensions, or project files.',
-    jail: null,
-    catalog: null,
-    verified: true,
-  ),
-  (
-    id: 'hermes',
-    name: 'Hermes',
-    argv: const [
-      'hermes',
-      'chat',
-      '--query-file',
-      '-',
-      '--oneshot',
-      '-t',
-      'todo',
-      '--ignore-rules',
-    ],
-    files: const ['.hermes/auth.json'],
-    env: const ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
-    note: 'In-memory task list only: no files, terminal, web, or MCP.',
-    jail: null,
-    catalog: null,
-    verified: true,
-  ),
-];
-
-List<_CliHelperSpec> _allCliHelpers([HelpersCatalog? catalogOverride]) {
-  final catalog = catalogOverride ?? helpersCatalog();
-  final own = _ownCliHelpers();
-  final out = <_CliHelperSpec>[];
-  for (final e in catalog.helpers) {
-    final override = own.where((h) => h.id == e.id).firstOrNull;
-    if (override != null) {
-      out.add(override);
-    } else {
-      out.add((
-        id: e.id,
-        name: e.name,
-        argv: e.argv,
-        files: const [],
-        env: _catalogProviderEnv[e.id] ?? const [],
-        note: '',
-        jail: null,
-        catalog: e,
-        verified: e.verified,
-      ));
-    }
-  }
-  for (final h in own) {
-    if (!out.any((o) => o.id == h.id)) out.add(h);
-  }
-  return out;
-}
+List<Helper> _allCliHelpers([HelpersCatalog? catalogOverride]) =>
+    askHelpersFrom(catalogOverride ?? helpersCatalog(), appName: 'Maprisma Narrator');
 
 /// Returns the hardened tool-disabled argv template for [helperId] (for testing/auditing).
 List<String>? narratorHelperArgvTemplate(
@@ -902,31 +702,18 @@ List<String>? narratorHelperArgvTemplate(
   return spec == null ? null : List.unmodifiable(spec.argv);
 }
 
-final RegExp _localModelNameRe = RegExp(
-  r'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$',
-);
-final RegExp _nonChatModelRe = RegExp(
-  r'tts|whisper|embed|rerank|tokenizer|mmproj|clip|vae|diffusion|flux|sdxl|stable-?diffusion|speech|asr|vision-encoder',
-  caseSensitive: false,
-);
-/// Whether [id] is a valid chat model identifier (filters out TTS/embedding/whisper/etc.).
-bool isValidLocalChatModel(String id) =>
-    id.isNotEmpty &&
-    _localModelNameRe.hasMatch(id) &&
-    !_nonChatModelRe.hasMatch(id);
-
-final int Function(int, int)? _linuxKill = Platform.isLinux
-    ? DynamicLibrary.open('libc.so.6')
-          .lookupFunction<Int Function(Int, Int), int Function(int, int)>('kill')
-    : null;
-
-void _killProcessTree(Process proc, {required bool isSessionLeader}) {
-  final kill = _linuxKill;
-  if (isSessionLeader && kill != null) {
-    if (kill(-proc.pid, 9) == 0) return;
-  }
-  proc.kill(ProcessSignal.sigkill);
-}
+String _narratorFmt(String key, List<Object?> args) => switch (key) {
+  'unknown helper' => 'Unknown AI helper.',
+  'cancelled' => 'Request cancelled.',
+  'no answer in time' => 'No answer in time.',
+  'the answer is too long' => 'The AI answer exceeded the size limit.',
+  '{0} is not running' => '${args[0]} is not running.',
+  '{0} returned HTTP {1}' => '${args[0]} returned HTTP ${args[1]}.',
+  'empty reply from {0}' => 'Empty reply from ${args[0]}.',
+  'invalid reply from {0}' => 'Invalid JSON reply from ${args[0]}.',
+  '{0} gave no answer: {1}' => args[1] == 'no result' ? 'No answer.' : '${args[1]}',
+  _ => askText('en', key, args),
+};
 
 /// Lightweight loopback probe for running local LLM servers (llama.cpp :8080,
 /// Ollama :11434, LM Studio :1234) with an 800 ms timeout.
@@ -972,8 +759,8 @@ final class _AskToken {
   bool cancelled = false;
 }
 
-/// Production Ask AI runner using `maprisma_core_kit` CLI discovery and
-/// loopback HTTP model servers (llama-server, LM Studio, Ollama).
+/// Production Ask AI runner delegating hardened CLI execution and loopback model-server
+/// HTTP chat to `maprisma_core_kit` [AskRunner], with Narrator's own loopback-peer owner check.
 class SystemNarratorAskRunner implements NarratorAskRunner {
   SystemNarratorAskRunner({
     String? home,
@@ -1009,22 +796,65 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   final String procNet;
   final int? uid;
 
-  /// An [HttpClient] whose every connection goes to `127.0.0.1:`[port] only (no proxy) and
-  /// is handed to the request only after [checkLoopbackPeer] passed on the connected socket
-  /// ([ownedLoopbackConnection]). Nothing (request line, headers, question) is written
-  /// before that check; a refused socket is destroyed unused. Probes and questions alike.
-  HttpClient _loopbackClient(int port, Duration connectTimeout) => HttpClient()
-    ..connectionTimeout = connectTimeout
-    ..findProxy = ((_) => 'DIRECT')
-    ..connectionFactory = ((_, _, _) =>
-        ownedLoopbackConnection(port, procNet: procNet, uid: uid));
-
-  Process? _activeProcess;
-  bool _activeProcessIsSessionLeader = false;
-  HttpClient? _activeHttpClient;
+  AskRunner? _kitRunner;
   _AskToken? _activeToken;
   Future<void>? _activeCleanup;
   bool _busy = false;
+
+  List<DirectLocalServer> get _servers => [
+    (
+      idPrefix: 'llama',
+      label: 'llama-server',
+      port: llamaPort,
+      listPath: '/v1/models',
+      chatPath: '/v1/chat/completions',
+      isOllama: false,
+    ),
+    (
+      idPrefix: 'lmstudio',
+      label: 'LM Studio',
+      port: lmStudioPort,
+      listPath: '/v1/models',
+      chatPath: '/v1/chat/completions',
+      isOllama: false,
+    ),
+    (
+      idPrefix: 'ollama',
+      label: 'Ollama',
+      port: ollamaPort,
+      listPath: '/api/tags',
+      chatPath: '/api/chat',
+      isOllama: true,
+    ),
+  ];
+
+  bool? _trustPort(int port) {
+    final listeners = loopbackListeners(port, procNet: procNet);
+    if (listeners != null && listeners.isEmpty) return null;
+    return loopbackPortOwned(port, procNet: procNet, uid: uid);
+  }
+
+  Future<void> _verifyPeer(Socket socket, int port) async {
+    try {
+      await checkLoopbackPeer(socket, port, procNet: procNet, uid: uid);
+    } on LoopbackNotOwned catch (e) {
+      throw AskError(e.toString());
+    } on Object {
+      throw AskError(LoopbackNotOwned(port).toString());
+    }
+  }
+
+  AskRunner _ensureRunner() => _kitRunner ??= AskRunner(
+    home: home,
+    environment: environment,
+    tempPrefix: 'maprisma-narrator-ask-',
+    appName: 'Maprisma Narrator',
+    fmt: _narratorFmt,
+    helpers: _allCliHelpers(catalogOverride),
+    localServers: _servers,
+    trustPort: _trustPort,
+    verifyPeer: _verifyPeer,
+  );
 
   @override
   bool get busy => _busy;
@@ -1038,13 +868,14 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
   @override
   void cancel() {
     final token = _activeToken;
-    if (token != null) token.cancelled = true;
-    final proc = _activeProcess;
-    if (proc != null) {
-      _killProcessTree(proc, isSessionLeader: _activeProcessIsSessionLeader);
+    if (token == null) return;
+    token.cancelled = true;
+    final runner = _kitRunner;
+    if (runner != null) {
+      scheduleMicrotask(() {
+        if (identical(_activeToken, token)) runner.cancel();
+      });
     }
-    _activeHttpClient?.close(force: true);
-    _activeHttpClient = null;
   }
 
   @override
@@ -1070,14 +901,10 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       _probeOpenAiEndpoint(name: 'LM Studio', port: lmStudioPort),
       _probeOllamaEndpoint(port: ollamaPort),
     ]);
-    return [
-      for (final s in results) ?s,
-    ];
+    return [for (final s in results) ?s];
   }
 
-  Future<DetectedLocalLlmServer?> _probeOllamaEndpoint({
-    required int port,
-  }) async {
+  Future<DetectedLocalLlmServer?> _probeOllamaEndpoint({required int port}) async {
     if (port <= 0 || port >= 65536) return null;
     final data = await _probeLoopbackJson(port, '/api/tags');
     final models = data is Map ? data['models'] : null;
@@ -1086,9 +913,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     final seen = <String>{};
     for (final item in models.whereType<Map>()) {
       final id = '${item['name'] ?? item['model'] ?? ''}'.trim();
-      if (isValidLocalChatModel(id) && seen.add(id)) {
-        names.add(id);
-      }
+      if (isValidLocalChatModel(id) && seen.add(id)) names.add(id);
     }
     return DetectedLocalLlmServer(
       name: 'Ollama',
@@ -1111,9 +936,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     // loadable rows count.
     for (final item in loadableLocalServerModels(items)) {
       final id = '${item['id'] ?? ''}'.trim();
-      if (isValidLocalChatModel(id) && seen.add(id)) {
-        names.add(id);
-      }
+      if (isValidLocalChatModel(id) && seen.add(id)) names.add(id);
     }
     // only llama.cpp's router lists models it cannot load; never name LM Studio so
     final noLoadable = name == 'llama.cpp' &&
@@ -1209,14 +1032,7 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     for (final item in models.whereType<Map>()) {
       final id = '${item['name'] ?? item['model'] ?? ''}'.trim();
       if (!isValidLocalChatModel(id) || !seen.add(id)) continue;
-      final remoteHost = '${item['remote_host'] ?? ''}'.trim();
-      final remoteModel = '${item['remote_model'] ?? ''}'.trim();
-      final lowerId = id.toLowerCase();
-      final isRemote =
-          remoteHost.isNotEmpty ||
-          remoteModel.isNotEmpty ||
-          lowerId.endsWith(':cloud') ||
-          lowerId.endsWith('-cloud');
+      final isRemote = ollamaRemoteEntry(item) || ollamaCloudName(id);
       out.add(
         NarratorAiHelper(
           id: 'ollama:$id',
@@ -1276,32 +1092,18 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
     return dir == null ? null : homeShort(dir, environment);
   }
 
-  Future<Object?> _probeLoopbackJson(int port, String path) async {
-    // Another user's server on this port is never probed: a first filter here, and the
-    // owner of the socket that accepts the connection is checked before the first byte.
-    if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) return null;
-    final client = _loopbackClient(port, probeTimeout);
-    try {
-      final uri = Uri(scheme: 'http', host: '127.0.0.1', port: port, path: path);
-      final req = await client.getUrl(uri).timeout(probeTimeout);
-      req.followRedirects = false;
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final res = await req.close().timeout(probeTimeout);
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
-      final bytes = await _readBoundedHttp(
-        res,
-        client,
-        narratorAskMaxOutputBytes,
-        probeTimeout,
-      );
-      if (bytes == null) return null;
-      return jsonDecode(utf8.decode(bytes, allowMalformed: true));
-    } on Object {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
+  Future<Object?> _probeLoopbackJson(int port, String path) => localJson(
+    'GET',
+    localHost,
+    port,
+    path,
+    null,
+    probeTimeout,
+    _trustPort,
+    narratorAskMaxOutputBytes,
+    const {localHost},
+    _verifyPeer,
+  );
 
   @override
   Future<NarratorAiAnswer> ask({
@@ -1338,36 +1140,28 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
         state: state,
       );
 
+      final direct = _directTarget(helperId);
+      if (direct != null) {
+        final (server, model, port) = direct;
+        if (!isValidLocalChatModel(model)) {
+          throw NarratorAiError('Unknown model.');
+        }
+        if (port <= 0 || port >= 65536) {
+          throw NarratorAiError('Invalid model server port.');
+        }
+        if (loopbackListeners(port, procNet: procNet)?.isEmpty ?? false) {
+          throw NarratorAiError('$server is not running.');
+        }
+        if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) {
+          throw NarratorAiError(LoopbackNotOwned(port).toString());
+        }
+      }
+
       final String raw;
-      if (helperId.startsWith('ollama:')) {
-        raw = await _askLoopbackLlm(
-          kind: 'ollama',
-          server: 'Ollama',
-          model: helperId.substring(7),
-          port: ollamaPort,
-          prompt: prompt,
-          token: token,
-        );
-      } else if (helperId.startsWith('llama:')) {
-        raw = await _askLoopbackLlm(
-          kind: 'openai',
-          server: 'llama-server',
-          model: helperId.substring(6),
-          port: llamaPort,
-          prompt: prompt,
-          token: token,
-        );
-      } else if (helperId.startsWith('lmstudio:')) {
-        raw = await _askLoopbackLlm(
-          kind: 'openai',
-          server: 'LM Studio',
-          model: helperId.substring(9),
-          port: lmStudioPort,
-          prompt: prompt,
-          token: token,
-        );
-      } else {
-        raw = await _askCliHelper(helperId, prompt, token);
+      try {
+        raw = await _ensureRunner().run(helperId, prompt, timeout: timeout);
+      } on AskError catch (e) {
+        throw NarratorAiError(e.message);
       }
 
       if (token.cancelled) throw NarratorAiError('Request cancelled.');
@@ -1380,572 +1174,17 @@ class SystemNarratorAskRunner implements NarratorAskRunner {
       if (identical(_activeToken, token)) {
         _busy = false;
         _activeToken = null;
-        _activeProcess = null;
-        _activeProcessIsSessionLeader = false;
-        _activeHttpClient?.close(force: true);
-        _activeHttpClient = null;
         _activeCleanup = null;
       }
       if (!cleanupDone.isCompleted) cleanupDone.complete();
     }
   }
 
-  /// Sends one question to a loopback model server, exactly once: any failure (also
-  /// HTTP 503 while a model loads) is an error, never a retry or a weaker resend, and
-  /// no server or service (also not `ollama.service`) is ever started for it.
-  Future<String> _askLoopbackLlm({
-    required String kind,
-    required String server,
-    required String model,
-    required int port,
-    required String prompt,
-    required _AskToken token,
-  }) async {
-    if (!isValidLocalChatModel(model)) {
-      throw NarratorAiError('Unknown model.');
-    }
-    if (port <= 0 || port >= 65536) {
-      throw NarratorAiError('Invalid model server port.');
-    }
-    final isOllama = kind == 'ollama';
-    final path = isOllama ? '/api/chat' : '/v1/chat/completions';
-    final payload = isOllama
-        ? {
-            'model': model,
-            'stream': false,
-            'messages': [
-              {'role': 'user', 'content': prompt},
-            ],
-          }
-        : {
-            'model': model,
-            'stream': false,
-            'temperature': 0.2,
-            'messages': [
-              {'role': 'user', 'content': prompt},
-            ],
-          };
-
-    // A server that is down is an error; nothing is started for the question.
-    if (loopbackListeners(port, procNet: procNet)?.isEmpty ?? false) {
-      throw NarratorAiError('$server is not running.');
-    }
-    // Neither the question nor Narrator's state goes to another user's server: a first
-    // filter here; the guard is the owner check on the connection itself (_loopbackClient).
-    if (!loopbackPortOwned(port, procNet: procNet, uid: uid)) {
-      throw NarratorAiError(LoopbackNotOwned(port).toString());
-    }
-    final client = _loopbackClient(port, const Duration(seconds: 5));
-    _activeHttpClient = client;
-    try {
-      if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      final uri = Uri(scheme: 'http', host: '127.0.0.1', port: port, path: path);
-      final req = await client.postUrl(uri).timeout(const Duration(seconds: 5));
-      req.followRedirects = false;
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      req.headers.contentType = ContentType.json;
-      final bodyBytes = utf8.encode(jsonEncode(payload));
-      req.contentLength = bodyBytes.length;
-      req.add(bodyBytes);
-      final res = await req.close().timeout(timeout);
-      if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw NarratorAiError('$server returned HTTP ${res.statusCode}.');
-      }
-      final rawBytes = await _readBoundedHttp(
-        res,
-        client,
-        narratorAskMaxOutputBytes * 2,
-        timeout,
-        token: token,
-      );
-      if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      if (rawBytes == null) {
-        throw NarratorAiError('The AI answer exceeded the size limit.');
-      }
-      final Object? decoded;
-      try {
-        decoded = jsonDecode(utf8.decode(rawBytes, allowMalformed: true));
-      } on FormatException {
-        throw NarratorAiError('Invalid JSON reply from $server.');
-      }
-      if (decoded is! Map) {
-        throw NarratorAiError('Invalid JSON reply from $server.');
-      }
-      String? content;
-      if (isOllama) {
-        final msg = decoded['message'];
-        if (msg is Map && msg['content'] is String) {
-          content = msg['content'] as String;
-        }
-      } else {
-        final choices = decoded['choices'];
-        if (choices is List && choices.isNotEmpty && choices.first is Map) {
-          final msg = (choices.first as Map)['message'];
-          if (msg is Map && msg['content'] is String) {
-            content = msg['content'] as String;
-          }
-        }
-      }
-      if (content == null || content.trim().isEmpty) {
-        throw NarratorAiError('Empty reply from $server.');
-      }
-      if (utf8.encode(content).length > narratorAskMaxOutputBytes) {
-        throw NarratorAiError('The AI answer exceeded the size limit.');
-      }
-      return content;
-    } on TimeoutException {
-      throw NarratorAiError('No answer in time.');
-    } on NarratorAiError {
-      rethrow;
-    } on LoopbackNotOwned catch (e) {
-      throw NarratorAiError(e.toString());
-    } on Object catch (e) {
-      if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      throw NarratorAiError('$server request failed: $e');
-    } finally {
-      client.close(force: true);
-      if (identical(_activeHttpClient, client)) _activeHttpClient = null;
-    }
-  }
-
-  Future<Uint8List?> _readBoundedHttp(
-    HttpClientResponse response,
-    HttpClient client,
-    int maxBytes,
-    Duration limit, {
-    _AskToken? token,
-  }) async {
-    Future<Uint8List?> drain() async {
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in response) {
-        if (token?.cancelled == true) {
-          throw NarratorAiError('Request cancelled.');
-        }
-        if (builder.length + chunk.length > maxBytes) {
-          client.close(force: true);
-          return null;
-        }
-        builder.add(chunk);
-      }
-      return builder.takeBytes();
-    }
-
-    return drain().timeout(
-      limit,
-      onTimeout: () {
-        client.close(force: true);
-        throw TimeoutException('HTTP body timeout');
-      },
-    );
-  }
-
-  Map<String, String> _helperEnv(_CliHelperSpec spec) => {
-    for (final k in _passedBaseEnv)
-      if (environment[k] != null) k: environment[k]!,
-    if (home.isNotEmpty) 'HOME': home,
-    for (final k in spec.env)
-      if ((environment[k] ?? '').isNotEmpty) k: environment[k]!,
-  };
-
-  Future<String?> _realBinary(String command) async {
-    final found = await findHelperCommand(command, home, environment);
-    if (found == null) return null;
-    String real;
-    try {
-      real = File(found).resolveSymbolicLinksSync();
-    } on FileSystemException {
-      return null;
-    }
-    if (p.basename(real) == 'mise') {
-      final out = (await readBoundedText(
-        [real, 'which', p.basename(command)],
-        maxBytes: 4096,
-        timeout: const Duration(seconds: 5),
-        environment: environment,
-        includeParentEnvironment: false,
-      ))?.trim();
-      if (out == null || out.isEmpty || !FileSystemEntity.isFileSync(out)) {
-        return null;
-      }
-      try {
-        return File(out).resolveSymbolicLinksSync();
-      } on FileSystemException {
-        return null;
-      }
-    }
-    return real;
-  }
-
-  Future<List<String>> _wrapBubblewrap(
-    _CliHelperSpec spec,
-    List<String> argv,
-    String work,
-  ) async {
-    final binary = await _realBinary(argv.first);
-    if (binary == null) throw NarratorAiError('AI helper binary not found.');
-    final bwrap = whichCommand('bwrap', environment);
-    if (bwrap == null) {
-      throw NarratorAiError('bubblewrap (bwrap) is needed for this helper.');
-    }
-    final jail = spec.jail!;
-    final args = <String>[
-      bwrap,
-      '--ro-bind',
-      '/usr',
-      '/usr',
-      '--ro-bind',
-      '/etc',
-      '/etc',
-      '--symlink',
-      'usr/lib',
-      '/lib',
-      '--symlink',
-      'usr/lib64',
-      '/lib64',
-      '--symlink',
-      'usr/bin',
-      '/bin',
-      '--symlink',
-      'usr/bin',
-      '/sbin',
-      '--unshare-pid',
-      '--proc',
-      '/proc',
-      '--dev',
-      '/dev',
-      '--size',
-      '$_jailTmpfsBytes',
-      '--tmpfs',
-      '/tmp',
-      '--ro-bind-try',
-      '/run/systemd/resolve',
-      '/run/systemd/resolve',
-      '--size',
-      '$_jailTmpfsBytes',
-      '--tmpfs',
-      home,
-      '--bind',
-      work,
-      work,
-    ];
-    if (home.isNotEmpty && p.isWithin(home, binary)) {
-      final installs = p.join(home, '.local/share/mise/installs');
-      var root = p.isWithin(installs, binary) ? installs : p.dirname(binary);
-      final privatePaths = [
-        for (final rel in [...jail.fresh, ...jail.keep]) p.join(home, rel),
-      ];
-      if (p.equals(root, home) ||
-          p.isWithin(root, home) ||
-          privatePaths.any(
-            (f) =>
-                p.equals(root, f) || p.isWithin(f, root) || p.isWithin(root, f),
-          )) {
-        root = binary;
-      }
-      args.addAll(['--ro-bind', root, root]);
-    }
-    for (final rel in jail.fresh) {
-      args.addAll(['--perms', '0700', '--dir', p.join(home, rel)]);
-    }
-    for (final rel in jail.keep) {
-      final path = p.join(home, rel);
-      if (FileSystemEntity.typeSync(path, followLinks: false) ==
-          FileSystemEntityType.file) {
-        args.addAll(['--bind', path, path]);
-      }
-    }
-    args.addAll([
-      '--unsetenv',
-      'DBUS_SESSION_BUS_ADDRESS',
-      '--setenv',
-      'HOME',
-      home,
-      '--die-with-parent',
-      '--new-session',
-      '--chdir',
-      work,
-      '--',
-      binary,
-      ...argv.skip(1),
-    ]);
-    return args;
-  }
-
-  Future<String> _askCliHelper(
-    String helperId,
-    String prompt,
-    _AskToken token,
-  ) async {
-    final spec = _allCliHelpers(
-      catalogOverride,
-    ).where((h) => h.id == helperId).firstOrNull;
-    if (spec == null) throw NarratorAiError('Unknown AI helper.');
-
-    final binary = await findHelperCommand(spec.argv.first, home, environment);
-    if (binary == null) throw NarratorAiError('AI helper is not installed.');
-
-    final catalog = spec.catalog;
-    // A catalog helper reads the prompt from stdin only, never from argv (which /proc shows).
-
-    final workDir = createPrivateTempDirectory(prefix: 'maprisma-narrator-ask-');
-    final work = workDir.path;
-    final answerFile = p.join(work, 'answer.txt');
-    Process? process;
-    var isSessionLeader = false;
-
-    try {
-      List<String> argv;
-      if (catalog != null) {
-        try {
-          argv = catalogAskArgv(catalog, binary);
-        } on ArgumentError {
-          throw NarratorAiError(
-            'This helper cannot read the question from stdin.',
-          );
-        }
-      } else {
-        argv = [
-          binary,
-          for (final arg in spec.argv.skip(1))
-            arg == '{answer}' ? answerFile : arg,
-        ];
-        if (spec.jail != null) {
-          argv = await _wrapBubblewrap(spec, argv, work);
-        }
-      }
-
-      final setsid = whichCommand('setsid', environment);
-      final prlimit = whichCommand('prlimit', environment);
-      final List<String> fullArgv;
-      if (setsid != null && prlimit != null) {
-        fullArgv = [
-          setsid,
-          prlimit,
-          '--fsize=$_agentFileMaxBytes:$_agentFileMaxBytes',
-          '--',
-          ...argv,
-        ];
-        isSessionLeader = true;
-      } else if (setsid != null) {
-        fullArgv = [setsid, '--', ...argv];
-        isSessionLeader = true;
-      } else {
-        fullArgv = argv;
-      }
-
-      if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      process = _activeProcess = await Process.start(
-        fullArgv.first,
-        fullArgv.sublist(1),
-        workingDirectory: work,
-        environment: _helperEnv(spec),
-        includeParentEnvironment: false,
-      );
-      _activeProcessIsSessionLeader = isSessionLeader;
-
-      final proc = process;
-      if (token.cancelled) {
-        _killProcessTree(proc, isSessionLeader: isSessionLeader);
-        await proc.exitCode;
-        throw NarratorAiError('Request cancelled.');
-      }
-
-      final out = BytesBuilder(copy: false);
-      var errTail = <int>[];
-      var errBytes = 0;
-      var tooLong = false;
-
-      final outDone = proc.stdout
-          .listen((chunk) {
-            if (out.length + chunk.length > narratorAskMaxOutputBytes) {
-              tooLong = true;
-              _killProcessTree(proc, isSessionLeader: isSessionLeader);
-            } else {
-              out.add(chunk);
-            }
-          })
-          .asFuture<void>()
-          .catchError((_) {});
-
-      final errDone = proc.stderr
-          .listen((chunk) {
-            errBytes += chunk.length;
-            if (errBytes > narratorAskMaxOutputBytes) {
-              tooLong = true;
-              _killProcessTree(proc, isSessionLeader: isSessionLeader);
-              return;
-            }
-            errTail = [...errTail, ...chunk];
-            if (errTail.length > 4096) {
-              errTail = errTail.sublist(errTail.length - 4096);
-            }
-          })
-          .asFuture<void>()
-          .catchError((_) {});
-
-      proc.stdin.done.ignore();
-      try {
-        proc.stdin.add(
-          catalog != null
-              ? catalogAskStdin(prompt, helper: catalog)
-              : utf8.encode(prompt),
-        );
-      } on Object {
-        // Exit code reports failure.
-      }
-      unawaited(proc.stdin.close().catchError((_) {}));
-
-      int? code;
-      unawaited(proc.exitCode.then((c) => code = c));
-      final started = DateTime.now();
-
-      while (code == null) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        if (code != null) break;
-        if (token.cancelled) {
-          _killProcessTree(proc, isSessionLeader: isSessionLeader);
-          await proc.exitCode;
-          throw NarratorAiError('Request cancelled.');
-        }
-        if (DateTime.now().difference(started) > timeout) {
-          _killProcessTree(proc, isSessionLeader: isSessionLeader);
-          await proc.exitCode;
-          throw NarratorAiError('No answer in time.');
-        }
-        if (tooLong ||
-            _regularFileSize(answerFile) > narratorAskMaxOutputBytes ||
-            await _folderSize(work) > _workMaxBytes) {
-          _killProcessTree(proc, isSessionLeader: isSessionLeader);
-          await proc.exitCode;
-          throw NarratorAiError('The AI answer exceeded the size limit.');
-        }
-      }
-
-      if (isSessionLeader) {
-        _killProcessTree(proc, isSessionLeader: true);
-      }
-      await outDone.timeout(const Duration(seconds: 2), onTimeout: () {});
-      await errDone.timeout(const Duration(seconds: 2), onTimeout: () {});
-
-      if (token.cancelled) throw NarratorAiError('Request cancelled.');
-      if (tooLong || _regularFileSize(answerFile) > narratorAskMaxOutputBytes) {
-        throw NarratorAiError('The AI answer exceeded the size limit.');
-      }
-
-      final usesAnswerFile = catalog == null && spec.argv.contains('{answer}');
-      final String text;
-      if (usesAnswerFile &&
-          FileSystemEntity.typeSync(answerFile, followLinks: false) !=
-              FileSystemEntityType.notFound) {
-        final bytes = readRegularBytes(
-          answerFile,
-          maxBytes: narratorAskMaxOutputBytes,
-          follow: false,
-        );
-        if (bytes == null) {
-          throw NarratorAiError(
-            'The answer file is not a regular file within the size limit.',
-          );
-        }
-        text = utf8.decode(bytes, allowMalformed: true);
-      } else {
-        text = utf8.decode(out.takeBytes(), allowMalformed: true);
-      }
-
-      if (code != 0) {
-        var tail = utf8.decode(errTail, allowMalformed: true).trim();
-        if (tail.isEmpty) tail = text.trim();
-        if (tail.length > 400) tail = tail.substring(tail.length - 400);
-        throw NarratorAiError(tail.isEmpty ? 'Exit $code' : 'Exit $code: $tail');
-      }
-      if (catalog != null) {
-        // agy answers in stream-json: only its final result event's response is the answer.
-        try {
-          return catalogAskAnswer(catalog, text);
-        } on StateError catch (e) {
-          throw NarratorAiError(e.message);
-        } on FormatException {
-          throw NarratorAiError('No answer.');
-        }
-      }
-      return text;
-    } on ProcessException catch (e) {
-      throw NarratorAiError(e.message);
-    } finally {
-      if (process != null && isSessionLeader) {
-        _killProcessTree(process, isSessionLeader: true);
-      }
-      await _removeWorkDir(work);
-    }
-  }
-
-  static int _regularFileSize(String path) {
-    final type = FileSystemEntity.typeSync(path, followLinks: false);
-    if (type == FileSystemEntityType.notFound) return 0;
-    if (type != FileSystemEntityType.file) return narratorAskMaxOutputBytes + 1;
-    try {
-      return File(path).lengthSync();
-    } on FileSystemException {
-      return narratorAskMaxOutputBytes + 1;
-    }
-  }
-
-  static Future<int> _folderSize(String folder, {int maxEntries = 2000}) async {
-    var total = 0;
-    var seen = 0;
-    final stack = [folder];
-    while (stack.isNotEmpty) {
-      try {
-        await for (final e in Directory(
-          stack.removeLast(),
-        ).list(followLinks: false)) {
-          if (++seen > maxEntries) return _workMaxBytes + 1;
-          if (e is Directory) {
-            stack.add(e.path);
-          } else if (e is File) {
-            try {
-              total += (await e.stat()).size;
-            } on FileSystemException {
-              continue;
-            }
-          }
-        }
-      } on FileSystemException {
-        continue;
-      }
-    }
-    return total;
-  }
-
-  static Future<void> _removeWorkDir(String work) async {
-    if (!work.startsWith('/') ||
-        FileSystemEntity.typeSync(work, followLinks: false) !=
-            FileSystemEntityType.directory) {
-      return;
-    }
-    void unlockTree(Directory dir, int depth) {
-      if (depth > 32) return;
-      chmodPath(dir.path, 0x1c0);
-      try {
-        for (final entity in dir.listSync(followLinks: false)) {
-          if (entity is Directory) {
-            unlockTree(entity, depth + 1);
-          } else if (entity is File) {
-            chmodPath(entity.path, 0x180);
-          }
-        }
-      } on FileSystemException {
-        // Ignore best-effort permission restoration errors.
-      }
-    }
-
-    unlockTree(Directory(work), 0);
-    try {
-      await Directory(work).delete(recursive: true);
-    } on FileSystemException {
-      // Best-effort cleanup.
-    }
+  (String, String, int)? _directTarget(String helperId) {
+    if (helperId.startsWith('ollama:')) return ('Ollama', helperId.substring(7), ollamaPort);
+    if (helperId.startsWith('llama:')) return ('llama-server', helperId.substring(6), llamaPort);
+    if (helperId.startsWith('lmstudio:')) return ('LM Studio', helperId.substring(9), lmStudioPort);
+    return null;
   }
 }
 
