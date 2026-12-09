@@ -39,13 +39,15 @@ dependencies:
   maprisma_core_kit:
     git:
       url: https://github.com/maprisma/maprisma-kit.git
-      ref: 3c0d254b933923a671d573b19f14583799255b74 # v0.4.3
       path: packages/maprisma_core_kit
+      tag_pattern: v{{version}}
+    version: ^0.5.0
   maprisma_ui:
     git:
       url: https://github.com/maprisma/maprisma-kit.git
-      ref: 3c0d254b933923a671d573b19f14583799255b74 # v0.4.3
       path: packages/maprisma_ui
+      tag_pattern: v{{version}}
+    version: ^0.5.0
 
 dev_dependencies:
   flutter_test:
