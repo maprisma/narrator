@@ -3204,8 +3204,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "maprisma-kit-tray"
+version = "0.4.0"
+source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.4.0#5e79bbcf9439ea0e820a6abb31ce2a548e7639ae"
+dependencies = [
+ "futures-util",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "maprisma-narrator-applet"
-version = "1.4.12"
+version = "1.4.13"
 dependencies = [
  "libcosmic",
  "maprisma-kit",
@@ -3230,10 +3240,9 @@ dependencies = [
 name = "maprisma-narrator-tray"
 version = "0.1.0"
 dependencies = [
- "futures-util",
+ "maprisma-kit-tray",
  "serde_json",
  "tokio",
- "zbus",
 ]
 
 [[package]]

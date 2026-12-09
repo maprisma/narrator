@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 [dependencies]
-zbus = { version = "5", default-features = false, features = ["tokio"] }
-tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt", "net", "sync"] }
+tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt", "net"] }
 serde_json = "1"
-futures-util = { version = "0.3", default-features = false }
+# No AppWindow here (the window toggles itself with --toggle): without "present".
+maprisma-kit-tray = { git = "https://github.com/maprisma/maprisma-kit-rs", tag = "v0.4.0", default-features = false }

@@ -2,6 +2,10 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.13
+
+- Tray (KDE Plasma, Hyprland) on the shared maprisma-kit-tray 0.4.0: same menu, clicks and icons; the panel gets only the updates it needs, and opening the menu asks the reader for its status once per opening.
+
 ## 1.4.12
 
 - Shared maprisma-kit 0.4.3: llama.cpp only offers models that can load, and shows a clear "no models" note when it has none.
