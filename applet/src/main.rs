@@ -1,11 +1,9 @@
 #[path = "../../translations/i18n.rs"]
 mod i18n;
 use i18n::{message, tr, trf};
-use maprisma_kit::{corners, look, update, update_ui};
+use maprisma_kit::{corners, look, skin, update, update_ui};
 mod shot;
-mod skin;
 use shot::{Shot, ShotMsg};
-use skin::{SKIN_KEY, SKINS, normalize_skin, skin_label, skin_style};
 // Maprisma Narrator: the headphones in the panel. Left click opens the menu (again: closes it; Esc
 // closes it too)
 // (Start / Pause / Stop, what needs setting up, reading area, speed, settings); right
@@ -155,38 +153,22 @@ fn fill(line: Line, radius: f32) -> theme::Container<'static> {
     })
 }
 
-fn with_alpha(mut color: Color, alpha: f32) -> Color {
-    color.a = alpha;
-    color
-}
-
-fn active_theme(skin: &str, corners_choice: &str) -> Option<cosmic::Theme> {
-    if let Some(st) = skin_style(skin) {
-        Some(look::theme_from(
-            &st.palette(),
-            Some(corners::radius(corners_choice, corners::desktop_radius())),
-        ))
-    } else {
-        corners::theme(corners_choice)
-    }
-}
-
 fn skin_card(skin: &str, sub: bool) -> theme::Container<'static> {
-    let style = skin_style(skin);
+    let style = skin::style(skin);
     theme::Container::custom(move |theme: &cosmic::Theme| {
         let base = Color::from(theme.cosmic().on_bg_color());
         let (bg, border, width) = match style {
             Some(st) if sub => (
-                with_alpha(st.bg_tint, 0.22),
-                with_alpha(st.border_tint, 0.40),
+                skin::alpha(st.bg_tint, 0.22),
+                skin::alpha(st.border_tint, 0.40),
                 1.0,
             ),
             Some(st) => (
-                with_alpha(st.bg_tint, 0.28),
-                with_alpha(st.border_tint, 0.48),
+                skin::alpha(st.bg_tint, 0.28),
+                skin::alpha(st.border_tint, 0.48),
                 st.border_width,
             ),
-            None => (with_alpha(base, 0.05), with_alpha(base, 0.12), 1.0),
+            None => (skin::alpha(base, 0.05), skin::alpha(base, 0.12), 1.0),
         };
         iced_container::Style {
             background: Some(Background::Color(bg)),
@@ -205,16 +187,17 @@ fn skin_card(skin: &str, sub: bool) -> theme::Container<'static> {
     })
 }
 
+// The pill keeps its 1 px border in Native too (transparent: the fill stays 1 px inside).
 fn skin_pill(skin: &str) -> theme::Container<'static> {
-    let style = skin_style(skin);
+    let style = skin::style(skin);
     theme::Container::custom(move |theme: &cosmic::Theme| {
         let base = Color::from(theme.cosmic().on_bg_color());
         let (bg, border) = match style {
             Some(st) => (
-                with_alpha(st.accent, 0.24),
-                with_alpha(st.border_tint, 0.48),
+                skin::alpha(st.accent, 0.24),
+                skin::alpha(st.border_tint, 0.48),
             ),
-            None => (with_alpha(base, 0.12), Color::TRANSPARENT),
+            None => (skin::alpha(base, 0.12), Color::TRANSPARENT),
         };
         iced_container::Style {
             background: Some(Background::Color(bg)),
@@ -323,7 +306,7 @@ fn look_settings() -> (bool, String, String) {
     (
         saved.get("screenshot_key").and_then(Value::as_bool) != Some(false),
         corners::normalize(saved.get("corners").and_then(Value::as_str).unwrap_or("")).to_string(),
-        normalize_skin(saved.get(SKIN_KEY).and_then(Value::as_str).unwrap_or("")).to_string(),
+        skin::normalize(saved.get(skin::KEY).and_then(Value::as_str).unwrap_or("")).to_string(),
     )
 }
 
@@ -764,16 +747,16 @@ impl Narrator {
         }
         page = page.push(setting(
             tr("App skin"),
-            choice(skin_label(&self.skin), self.skin_open, Message::ToggleSkin),
+            choice(skin::label(&self.skin, |s| tr(s).to_owned()), self.skin_open, Message::ToggleSkin),
         ));
         if self.skin_open {
-            for skin in SKINS {
+            for skin in skin::SKINS {
                 let label = if self.skin == skin {
-                    format!("✓ {}", skin_label(skin))
+                    format!("✓ {}", skin::label(skin, |s| tr(s).to_owned()))
                 } else {
-                    skin_label(skin)
+                    skin::label(skin, |s| tr(s).to_owned())
                 };
-                let content: Element<Message> = if let Some(st) = skin_style(skin) {
+                let content: Element<Message> = if let Some(st) = skin::style(skin) {
                     row![
                         container(space::horizontal())
                             .width(Length::Fixed(10.0))
@@ -1080,9 +1063,9 @@ impl cosmic::Application for Narrator {
                 self.corners_open = false;
             }
             Message::Skin(choice) => {
-                let choice = normalize_skin(choice);
+                let choice = skin::normalize(choice);
                 self.setting_error =
-                    save_setting(SKIN_KEY, (choice != "native").then(|| json!(choice))).is_err();
+                    save_setting(skin::KEY, (choice != "native").then(|| json!(choice))).is_err();
                 self.skin = choice.to_owned();
                 self.skin_open = false;
             }
@@ -1295,7 +1278,7 @@ impl cosmic::Application for Narrator {
             None => page,
         };
         let content = self.core.applet.popup_container(content);
-        match active_theme(&self.skin, &self.corners) {
+        match skin::theme(&self.skin, &self.corners) {
             Some(theme) => cosmic::iced::widget::themer(Some(theme), content).into(),
             None => content.into(),
         }
