@@ -13,9 +13,14 @@ are pinned, checked files (no download while building):
 
 defaults ~/Applications/appimagetool-1.9.1-x86_64.AppImage and
 ~/Applications/appimage-runtime-20251108-x86_64 (AppImage/type2-runtime release 20251108).
+
+The AppDir top (desktop entry, icon, .DirIcon, AppRun), appimagetool and the checksum are done by
+packaging/appimage.py, a byte-identical copy of maprisma-kit-rs tools/appimage.py (never edit it here:
+the kit's tools/check-appimage.py compares the copies, `--write` refreshes them); this script builds
+the Flutter bundle and the Rust helpers and lays out usr/. The AppRun text stays here: it also
+exports the backend folder and PYTHONDONTWRITEBYTECODE, which the shared apprun() does not write.
 """
 import argparse
-import hashlib
 import os
 import re
 import shutil
@@ -25,13 +30,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True  # no packaging/__pycache__ from the import below
+import appimage  # noqa: E402  (packaging/appimage.py)
+
 APP_ID = 'com.maprisma.Narrator'
 APP_SLUG = 'maprisma-narrator'
 FLUTTER_BIN = Path('/mnt/Data/flutter/bin')
-TOOL = Path.home() / 'Applications/appimagetool-1.9.1-x86_64.AppImage'
-TOOL_SHA = 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
-RUNTIME = Path.home() / 'Applications/appimage-runtime-20251108-x86_64'
-RUNTIME_SHA = '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'
 RUST_BINS = (
     'maprisma-narrator-applet',
     'maprisma-narrator-desktop',
@@ -59,14 +64,6 @@ def version() -> str:
     return match.group(1)
 
 
-def checked(path: Path, sha: str) -> Path:
-    if not path.is_file():
-        sys.exit(f'{path} is missing')
-    if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
-        sys.exit(f'{path} is not the pinned file (SHA-256 differs)')
-    return path
-
-
 def build_artifacts() -> None:
     env = os.environ.copy()
     if FLUTTER_BIN.is_dir():
@@ -91,15 +88,17 @@ def render_desktop(src: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--tool', type=Path, default=TOOL)
-    parser.add_argument('--runtime', type=Path, default=RUNTIME)
+    parser.add_argument('--tool', type=Path, help='appimagetool (default: the pinned, checked one)')
+    parser.add_argument('--runtime', type=Path, help='type2 runtime (default: the pinned, checked one)')
     parser.add_argument('--skip-build', action='store_true',
                         help='Package existing cargo/flutter release outputs without rebuilding')
     args = parser.parse_args()
 
     ver = version()
-    tool = checked(args.tool, TOOL_SHA) if args.tool == TOOL else args.tool
-    runtime = checked(args.runtime, RUNTIME_SHA) if args.runtime == RUNTIME else args.runtime
+    try:
+        tool, runtime = appimage.tools(args.tool, args.runtime)
+    except appimage.AppImageError as error:
+        sys.exit(f'Error: {error}')
 
     if not args.skip_build:
         build_artifacts()
@@ -116,11 +115,11 @@ def main() -> None:
     dist.mkdir(parents=True, exist_ok=True)
     out = dist / f'Maprisma-Narrator-{ver}-x86_64.AppImage'
 
-    with tempfile.TemporaryDirectory(prefix='appimage-', dir=dist) as temp:
-        appdir = Path(temp) / 'MaprismaNarrator.AppDir'
-        shutil.copytree(bundle, appdir / f'usr/lib/{APP_SLUG}', symlinks=True)
+    with tempfile.TemporaryDirectory(prefix='appimage-usr-', dir=dist) as temp:
+        usr = Path(temp) / 'usr'
+        shutil.copytree(bundle, usr / f'lib/{APP_SLUG}', symlinks=True)
 
-        bin_dir = appdir / 'usr/bin'
+        bin_dir = usr / 'bin'
         bin_dir.mkdir(parents=True, exist_ok=True)
         for name in RUST_BINS:
             dst = bin_dir / name
@@ -130,44 +129,33 @@ def main() -> None:
 
         shutil.copytree(
             ROOT / 'backend',
-            appdir / f'usr/share/{APP_SLUG}/backend',
+            usr / f'share/{APP_SLUG}/backend',
             ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'),
         )
 
-        icons_dir = appdir / 'usr/share/icons/hicolor/scalable/apps'
+        icons_dir = usr / 'share/icons/hicolor/scalable/apps'
         icons_dir.mkdir(parents=True, exist_ok=True)
         for icon_name in ICONS:
             shutil.copy2(ROOT / 'data/icons' / icon_name, icons_dir / icon_name)
         primary_icon = ROOT / 'data/icons' / ICONS[0]
         shutil.copy2(primary_icon, icons_dir / f'{APP_ID}.svg')
-        shutil.copy2(primary_icon, appdir / f'{APP_ID}.svg')
-        (appdir / '.DirIcon').symlink_to(f'{APP_ID}.svg')
 
         desktop_text = render_desktop(ROOT / f'data/{APP_ID}.desktop')
-        apps_dir = appdir / 'usr/share/applications'
+        apps_dir = usr / 'share/applications'
         apps_dir.mkdir(parents=True, exist_ok=True)
         (apps_dir / f'{APP_ID}.desktop').write_text(desktop_text, encoding='utf-8')
-        (appdir / f'{APP_ID}.desktop').write_text(desktop_text, encoding='utf-8')
 
-        shutil.copy2(ROOT / 'LICENSE', appdir / 'usr/share/LICENSE')
         notices = ROOT / 'THIRD_PARTY_NOTICES.md'
         if notices.is_file():
-            shutil.copy2(notices, appdir / 'usr/share/THIRD_PARTY_NOTICES.md')
+            shutil.copy2(notices, usr / 'share/THIRD_PARTY_NOTICES.md')
 
-        apprun = appdir / 'AppRun'
-        apprun.write_text(APPRUN, encoding='utf-8')
-        apprun.chmod(0o755)
+        try:
+            digest = appimage.build(out=out, desktop=apps_dir / f'{APP_ID}.desktop',
+                                    icon=icons_dir / f'{APP_ID}.svg', apprun=APPRUN, usr=usr,
+                                    license_file=ROOT / 'LICENSE', tool=tool, runtime=runtime)
+        except appimage.AppImageError as error:
+            sys.exit(f'Error: {error}')
 
-        out.unlink(missing_ok=True)
-        env = {**os.environ, 'ARCH': 'x86_64', 'APPIMAGE_EXTRACT_AND_RUN': '1'}
-        subprocess.run(
-            [str(tool), '--runtime-file', str(runtime), str(appdir), str(out)],
-            env=env,
-            check=True,
-        )
-
-    digest = hashlib.sha256(out.read_bytes()).hexdigest()
-    (dist / f'{out.name}.sha256').write_text(f'{digest}  {out.name}\n', encoding='utf-8')
     print(f'\n{out}\nsha256 {digest}')
 
 
