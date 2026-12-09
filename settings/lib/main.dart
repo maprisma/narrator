@@ -121,7 +121,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
       _windowStyle = WindowStyleWatcher();
       _windowPlace = WindowPlaceKeeper(
         saved: appWindow.readPlace(),
-        save: appWindow.savePlace,
+        save: (x, y) async => appWindow.savePlace(x, y),
       )..start();
     }
   }
@@ -138,7 +138,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _windowPlace?.lifecycle(state);
+    _windowPlace?.lifecycle(placeLifecycle(state));
     if (state == AppLifecycleState.resumed) _reloadLook();
   }
 

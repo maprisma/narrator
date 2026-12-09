@@ -5,8 +5,9 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
+
+import 'package:maprisma_core_kit/files.dart' show atomicPrivateWrite;
 
 final _libc = DynamicLibrary.open('libc.so.6');
 final _malloc = _libc.lookupFunction<Pointer<Void> Function(IntPtr), Pointer<Void> Function(int)>('malloc');
@@ -221,51 +222,12 @@ final class PrivateFolder {
   }
 }
 
-final _random = Random.secure();
-var _replaceCount = 0;
-
-/// Replaces [target] atomically with [text]: written to a fresh temp file next to it (unique
-/// name, O_CREAT|O_EXCL|O_NOFOLLOW, 0600 from the first byte), then renamed over the target.
-/// Two writers (this window and the panel applet) never share a temp file and no link is
-/// followed. Throws a [FileSystemException] when it cannot be written.
+/// Replaces [target] atomically with [text]: the kit's `atomicPrivateWrite` (a fresh temp file
+/// next to it with a unique name, O_CREAT|O_EXCL|O_NOFOLLOW, 0600 from the first byte, synced,
+/// then renamed over the target). Two writers (this window and the panel applet) never share a
+/// temp file and no link is followed. A missing folder is made as before (not 0700). Throws a
+/// [FileSystemException] when it cannot be written.
 void replaceFileAtomically(File target, String text) {
   target.parent.createSync(recursive: true);
-  final bytes = utf8.encode(text);
-  final base = target.uri.pathSegments.last;
-  for (var attempt = 0; ; attempt++) {
-    final temp = '${target.parent.path}/.$base.$pid.${_replaceCount++}.${_random.nextInt(1 << 32)}.tmp';
-    final name = _text(temp);
-    int out;
-    try {
-      out = _open(name, _oWronly | _oCreat | _oExcl | _oNofollow | _oCloexec, 0x180);
-    } finally {
-      _free(name.cast());
-    }
-    if (out < 0) {
-      final error = _lastError();
-      if (error.errorCode == 17 && attempt < 8) continue; // EEXIST: another name
-      throw FileSystemException('open', temp, error);
-    }
-    var ok = false;
-    final buffer = _allocate(bytes.length);
-    try {
-      buffer.asTypedList(bytes.length).setAll(0, bytes);
-      writeFully(bytes.length, (offset, count) => _write(out, buffer + offset, count), where: temp);
-      _close(out);
-      out = -1;
-      File(temp).renameSync(target.path);
-      ok = true;
-      return;
-    } finally {
-      _free(buffer.cast());
-      if (out >= 0) _close(out);
-      if (!ok) {
-        try {
-          File(temp).deleteSync();
-        } on FileSystemException {
-          // already gone
-        }
-      }
-    }
-  }
+  atomicPrivateWrite(target.path, text);
 }

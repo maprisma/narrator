@@ -9,8 +9,10 @@
 // fullscreen or tiled), restored on the next start before the window is shown, at least
 // [AppWindow.minimum] and at most the screen's work area; missing or broken: the default size.
 //
-// Hyprland: the window's place too ({x, y} in the same file, [WindowPlaceKeeper]): asked every
-// 2 s while shown, saved when it moved, and the window is moved back each time it shows.
+// Hyprland: the window's place too ({x, y} in the same file, [AppWindow.readPlace] /
+// [AppWindow.savePlace]), kept by the kit's WindowPlaceKeeper (maprisma_core_kit): asked every 2 s
+// while shown and once more as it hides, saved when it moved, and the window is moved back each
+// time it shows. The app passes the lifecycle as `AppLifecycleStateName` (see [placeLifecycle]).
 
 import 'dart:async';
 import 'dart:convert';
@@ -19,13 +21,22 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:maprisma_core_kit/desktop.dart'
-    show hyprNotUsers, hyprPosition, hyprlandSizeNotUsers, onAMonitor;
+import 'package:maprisma_core_kit/desktop.dart' show AppLifecycleStateName, hyprlandSizeNotUsers;
 
 import 'private_files.dart';
 
 export 'package:maprisma_core_kit/desktop.dart'
-    show hyprNotUsers, hyprPosition, hyprlandSizeNotUsers, onAMonitor, tiledByMaprismaTiling;
+    show
+        AppLifecycleStateName,
+        WindowPlaceKeeper,
+        hyprNotUsers,
+        hyprPosition,
+        hyprlandSizeNotUsers,
+        onAMonitor,
+        tiledByMaprismaTiling;
+
+/// Flutter's lifecycle state for the kit's `WindowPlaceKeeper.lifecycle`.
+AppLifecycleStateName placeLifecycle(AppLifecycleState state) => AppLifecycleStateName.values.byName(state.name);
 
 /// Drop-down menus open right now (ChoiceButton counts them): while one is open, its own Esc
 /// closes it and [EscapeCloses] lets the key pass.
@@ -223,122 +234,4 @@ class AppWindow {
   }
 
   void dispose() => _pending?.cancel();
-}
-
-/// Hyprland: the window opens where the user left it (Uwe, 2026-11-14, every Maprisma window;
-/// the same keeper as in the other Maprisma apps' window_size.dart). A Wayland window can't place
-/// itself or hear that it was moved, and the runner hides it before Dart could ask, so while it
-/// is shown [every] few seconds hyprctl says where it is (saved when that changed), and each time
-/// it is shown again it is moved back there. Elsewhere, and in tests, it does nothing. [run] and
-/// [environment] are for tests.
-final class WindowPlaceKeeper {
-  WindowPlaceKeeper({
-    required (int, int)? saved,
-    required this.save,
-    this.every = const Duration(seconds: 2),
-    Map<String, String>? environment,
-    Future<ProcessResult> Function(List<String> args)? run,
-    int? processId,
-  }) : _saved = saved, // ignore: prefer_initializing_formals
-       _env = environment ?? Platform.environment,
-       _run = run ?? ((args) => Process.run('hyprctl', args)),
-       _pid = processId ?? pid;
-
-  final void Function(int x, int y) save;
-  final Duration every;
-  final Map<String, String> _env;
-  final Future<ProcessResult> Function(List<String> args) _run;
-  final int _pid;
-  (int, int)? _saved;
-  Timer? _timer;
-  bool _shown = true;
-
-  /// Hyprland only, and never in widget tests (they must not ask or move the real windows).
-  /// Not in off-screen screenshot runs either (MAPRISMA_OFFSHOT, offshot.sh): the window stays on
-  /// the hidden output and its place there is never saved over the user's.
-  bool get active => _env['FLUTTER_TEST'] != 'true' && (_env['MAPRISMA_OFFSHOT'] ?? '').isEmpty && _hyprlandDesktop(_env);
-
-  Future<String?> _ask(List<String> args) async {
-    try {
-      final r = await _run(args).timeout(const Duration(seconds: 2));
-      return r.exitCode == 0 ? r.stdout.toString() : null;
-    } on Object {
-      return null;
-    }
-  }
-
-  /// At start: back to the saved place, then sampling while shown.
-  void start() {
-    if (!active) return;
-    unawaited(restore());
-    _timer = Timer.periodic(every, (_) {
-      if (_shown) unawaited(sample());
-    });
-  }
-
-  /// From didChangeAppLifecycleState: hidden stops the sampling; shown again moves it back.
-  void lifecycle(AppLifecycleState state) {
-    if (!active) return;
-    final shown = state != AppLifecycleState.hidden && state != AppLifecycleState.paused;
-    if (shown && !_shown) unawaited(restore());
-    _shown = shown;
-  }
-
-  /// Saves where the window is now when that changed (floating, not fullscreen).
-  Future<void> sample() async {
-    final clients = await _ask(['-j', 'clients']);
-    if (clients == null) return;
-    final at = hyprPosition(clients, _pid);
-    if (at == null || at == _saved) return;
-    _saved = at;
-    save(at.$1, at.$2);
-  }
-
-  /// Once Hyprland lists the window (asked every 50 ms for up to 3 s), it is moved to the saved
-  /// place when that is still on a screen.
-  Future<void> restore() async {
-    final place = _saved;
-    if (place == null) return;
-    for (var i = 0; i < 60; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      final clients = await _ask(['-j', 'clients']);
-      if (clients == null) return;
-      if (hyprNotUsers(clients, _pid) == null) continue; // not mapped yet
-      if (hyprNotUsers(clients, _pid) == true) return; // tiled or fullscreen: Hyprland's place
-      final size = _sizeOf(clients);
-      if (hyprPosition(clients, _pid) == place || size == null) return;
-      final monitors = await _ask(['-j', 'monitors']);
-      if (monitors != null && onAMonitor(monitors, place, size)) {
-        await _ask(['eval', "hl.dispatch(hl.dsp.window.move({ x = ${place.$1}, y = ${place.$2}, window = 'pid:$_pid' }))"]);
-      }
-      return;
-    }
-  }
-
-  (int, int)? _sizeOf(String clientsJson) {
-    for (final client in jsonDecode(clientsJson) as List) {
-      if (client is Map && client['pid'] == _pid && client['size'] is List) {
-        final s = client['size'] as List;
-        if (s.length == 2 && s[0] is int && s[1] is int) return (s[0] as int, s[1] as int);
-      }
-    }
-    return null;
-  }
-
-  void dispose() => _timer?.cancel();
-}
-
-/// MAPRISMA_DESKTOP, else XDG_CURRENT_DESKTOP; Hyprland's instance signature only when neither
-/// is set (a stale one stays in the systemd user environment after a Hyprland session).
-bool _hyprlandDesktop(Map<String, String> env) {
-  final forced = (env['MAPRISMA_DESKTOP'] ?? '').trim().toLowerCase();
-  if (forced.isNotEmpty) return forced == 'hyprland';
-  final names = (env['XDG_CURRENT_DESKTOP'] ?? '')
-      .toLowerCase()
-      .split(':')
-      .map((n) => n.trim())
-      .where((n) => n.isNotEmpty)
-      .toList();
-  if (names.isNotEmpty) return names.contains('hyprland');
-  return (env['HYPRLAND_INSTANCE_SIGNATURE'] ?? '').isNotEmpty;
 }
