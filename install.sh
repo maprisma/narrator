@@ -24,7 +24,11 @@ argument = ''.join('\\' + c if c in '\\"`$' else c for c in argument)
 value = ('"' + argument + '"').replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t')
 target = pathlib.Path(destination)
 target.parent.mkdir(parents=True, exist_ok=True)
-target.write_text('\n'.join('Exec=' + value if line.startswith('Exec=') else line for line in pathlib.Path(source).read_text().splitlines()) + '\n')
+lines = ['Exec=' + value if line.startswith('Exec=') else line for line in pathlib.Path(source).read_text().splitlines()]
+# A tray the user hid (Maprisma Settings › Bar adds Hidden=true) stays hidden.
+if target.parent.name == 'autostart' and target.is_file() and 'Hidden=true' in target.read_text().splitlines():
+    lines.append('Hidden=true')
+target.write_text('\n'.join(lines) + '\n')
 PYDESKTOP
 }
 
