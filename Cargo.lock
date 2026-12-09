@@ -3204,6 +3204,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maprisma-kit-tray"
+version = "0.4.0"
+dependencies = [
+ "futures-util",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "maprisma-narrator-applet"
 version = "1.4.12"
 dependencies = [
@@ -3230,10 +3239,9 @@ dependencies = [
 name = "maprisma-narrator-tray"
 version = "0.1.0"
 dependencies = [
- "futures-util",
+ "maprisma-kit-tray",
  "serde_json",
  "tokio",
- "zbus",
 ]
 
 [[package]]
