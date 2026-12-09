@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maprisma_narrator/app_theme.dart';
 import 'package:maprisma_narrator/bridge.dart';
+import 'package:maprisma_narrator/i18n.dart';
 import 'package:maprisma_narrator/look.dart';
 import 'package:maprisma_narrator/main.dart';
 import 'package:maprisma_narrator/skin.dart';
@@ -21,78 +22,33 @@ class _Bridge extends Bridge {
 }
 
 void main() {
-  test('order, normalization and exact palettes', () {
-    expect(appSkins, [
-      'native',
-      'synthwave',
-      'cozy',
-      'terminal',
-      'disco',
-      'zen',
-    ]);
-    expect(normalizeSkin(null), 'native');
-    expect(normalizeSkin('unknown'), 'native');
-    expect(skinStyle('native'), isNull);
-    final expected = [
-      (
-        'synthwave',
-        0xffff2e93,
-        0xff00e5ff,
-        0xff3a1259,
-        0xff130924,
-        0xfff4eaff,
-        1.5,
-      ),
-      (
-        'cozy',
-        0xfff09a36,
-        0xffe0822a,
-        0xff593012,
-        0xff21150e,
-        0xfff5e8d6,
-        1.25,
-      ),
-      (
-        'terminal',
-        0xff2ce868,
-        0xff22c55e,
-        0xff0d381a,
-        0xff09130b,
-        0xffd2fce0,
-        1.25,
-      ),
-      (
-        'disco',
-        0xffd946ef,
-        0xfffacc15,
-        0xff4c1666,
-        0xff1c0c2b,
-        0xfff8ecff,
-        1.5,
-      ),
-      ('zen', 0xff52b798, 0xff64c2a4, 0xff1e3832, 0xff141d1c, 0xffe2f0ec, 1.0),
-    ];
-    for (final (name, accent, border, bg, window, foreground, width)
-        in expected) {
-      final style = skinStyle(name)!;
-      expect(
-        [
-          style.accent.toARGB32(),
-          style.borderTint.toARGB32(),
-          style.bgTint.toARGB32(),
-          style.windowBg.toARGB32(),
-          style.foreground.toARGB32(),
-          style.borderWidth,
-        ],
-        [accent, border, bg, window, foreground, width],
-      );
-      expect(style.toDesktopColors(), {
-        'accent': colorHex(style.accent),
-        'background': colorHex(style.windowBg),
-        'foreground': colorHex(style.foreground),
-      });
-      expect(skinLabel(name, (s) => s), isNotEmpty);
+  // The skins themselves (ids, colours, recipes) are tested in maprisma-kit; here only the
+  // app's wrapper: the kit's narrator recipe with the app's corner radius.
+  test('applySkinToTheme is the kit applySkin with the narrator recipe and the app corners', () {
+    final base = appTheme(Brightness.dark, const {}, 10);
+    expect(identical(applySkinToTheme(base, 'native'), base), isTrue);
+    expect(identical(applySkinToTheme(base, null), base), isTrue);
+    const tweaks = SkinTweaks(recipe: SkinRecipe.narrator);
+    for (final name in appSkins.skip(1)) {
+      expect(applySkinToTheme(base, name) == applySkin(base, name, radius: 10, tweaks: tweaks), isTrue, reason: name);
+      expect(applySkinToTheme(base, name, radius: 4) == applySkin(base, name, radius: 4, tweaks: tweaks), isTrue, reason: name);
     }
+    // The recipe matters: the kit's default (classic) builds another theme.
+    expect(applySkinToTheme(base, 'zen') == applySkin(base, 'zen', radius: 10), isFalse);
+    expect((applySkinToTheme(base, 'zen').cardTheme.shape! as RoundedRectangleBorder).borderRadius, BorderRadius.circular(10));
+    expect((applySkinToTheme(ThemeData(), 'zen').cardTheme.shape! as RoundedRectangleBorder).borderRadius, BorderRadius.circular(12));
+    expect(applySkinToTheme(base, 'disco').extension<AppSkin>()!.skin, 'disco');
+  });
+
+  test('a saved skin is read leniently (trimmed, any case); labels go through the app catalog', () {
+    expect(LookSettings.fromJson({'skin': ' Disco '}).skin, 'disco');
+    expect(LookSettings.fromJson({'skin': 'ZEN'}).skin, 'zen');
+    expect(LookSettings.fromJson({'skin': 'neon'}).skin, 'native');
+    final language = interfaceLanguage.value;
+    addTearDown(() => interfaceLanguage.value = language);
+    interfaceLanguage.value = 'de';
+    expect(skinLabel('native', tr), 'Nativ');
+    expect(skinLabel('zen', tr), 'Zen');
   });
 
   test('theme, extensions and window transparency compose', () {
