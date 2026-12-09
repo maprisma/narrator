@@ -2,6 +2,10 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.14
+
+- Shared Maprisma kit 0.5.1: crashes and errors of the settings window are now written to a private error log (~/.local/state/maprisma-narrator/errors.log).
+
 ## 1.4.13
 
 - Tray (KDE Plasma, Hyprland) on the shared maprisma-kit-tray 0.4.0: same menu, clicks and icons; the panel gets only the updates it needs, and opening the menu asks the reader for its status once per opening.
