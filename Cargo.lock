@@ -3193,7 +3193,8 @@ dependencies = [
 
 [[package]]
 name = "maprisma-kit"
-version = "0.5.0"
+version = "0.6.0"
+source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.6.0#4af9aff43e936712d405b6276180c3d69e424731"
 dependencies = [
  "libc",
  "libcosmic",
@@ -3204,8 +3205,8 @@ dependencies = [
 
 [[package]]
 name = "maprisma-kit-tray"
-version = "0.4.0"
-source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.4.0#5e79bbcf9439ea0e820a6abb31ce2a548e7639ae"
+version = "0.6.0"
+source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.6.0#4af9aff43e936712d405b6276180c3d69e424731"
 dependencies = [
  "futures-util",
  "tokio",
