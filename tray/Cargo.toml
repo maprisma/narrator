@@ -7,4 +7,4 @@ license = "MIT"
 tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt", "net"] }
 serde_json = "1"
 # No AppWindow here (the window toggles itself with --toggle): without "present".
-maprisma-kit-tray = { git = "https://github.com/maprisma/maprisma-kit-rs", tag = "v0.4.0", default-features = false }
+maprisma-kit-tray = { git = "https://github.com/maprisma/maprisma-kit-rs", tag = "v0.6.0", default-features = false }
