@@ -125,6 +125,16 @@ fn payload_of(event: Event, s: &Value) -> Option<Value> {
         _ => None,
     }
 }
+/// After a [Event::MenuOpened]: the openings queued right behind it are the same one (one
+/// status request for a burst). Returns the first other queued event.
+fn after_opened(mut next: impl FnMut() -> Option<Event>) -> Option<Event> {
+    loop {
+        match next()? {
+            Event::MenuOpened(_) => continue,
+            other => return Some(other),
+        }
+    }
+}
 async fn update(tray: &Tray, value: &mut Value, mut next: Value) {
     next["_interface_language"] = json!(i18n::language());
     if *value == next {
@@ -161,8 +171,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         tokio::select! {
             Some(event) = events.recv() => {
-                if let Some(payload) = payload_of(event, &value) {
-                    handle(&tray, &mut value, payload).await;
+                let mut next = Some(event);
+                while let Some(event) = next.take() {
+                    if let Event::MenuOpened(_) = event {
+                        // Openings queued together: one status request.
+                        next = after_opened(|| events.try_recv().ok());
+                    }
+                    if let Some(payload) = payload_of(event, &value) {
+                        handle(&tray, &mut value, payload).await;
+                    }
                 }
             }
             _ = timer.tick() => {
@@ -280,6 +297,34 @@ mod tests {
         assert_eq!(payload_of(Event::MenuOpened(0), &json!({})), Some(json!({"command":"status"})));
         assert_eq!(payload_of(Event::MenuOpened(9), &json!({})), Some(json!({"command":"status"})));
         assert_eq!(payload_of(Event::MenuClosed(0), &json!({})), None);
+    }
+
+    #[test]
+    fn openings_queued_together_ask_once() {
+        let mut queue = vec![Event::MenuOpened(0), Event::MenuOpened(0), Event::Menu(9), Event::MenuOpened(0)].into_iter();
+        // The burst is skipped up to the click, which still runs; the later opening stays queued.
+        assert_eq!(after_opened(|| queue.next()), Some(Event::Menu(9)));
+        assert_eq!(queue.next(), Some(Event::MenuOpened(0)));
+        assert_eq!(after_opened(|| None), None);
+    }
+
+    #[test]
+    fn reading_entries_send_their_commands() {
+        let reading = json!({"enabled":true,"paused":false,"backend_ready":true});
+        assert_eq!(payload_of(Event::Menu(2), &reading), Some(json!({"command":"pause"})));
+        assert_eq!(payload_of(Event::Menu(3), &reading), Some(json!({"command":"off"})));
+        assert_eq!(payload_of(Event::Menu(4), &reading), Some(json!({"command":"next-page"})));
+        assert_eq!(payload_of(Event::Menu(5), &reading), Some(json!({"command":"prev-page"})));
+        assert_eq!(payload_of(Event::Menu(1), &reading), None, "no Start while reading");
+        assert_eq!(payload_of(Event::Menu(9), &reading), Some(json!({"window":"open"})));
+    }
+
+    #[test]
+    fn paused_shows_the_pause_sign_and_still_needs_attention() {
+        let l = look_of(&json!({"enabled":true,"paused":true,"backend_ready":true}));
+        assert_eq!((l.status, l.icon_name.as_str(), l.attention_icon_name.as_str()), (Status::NeedsAttention, "media-playback-pause", "media-playback-pause"));
+        assert_eq!((l.tooltip_icon.as_str(), l.tooltip_title.as_str()), (ICON, tr("Maprisma Narrator")));
+        assert_eq!(l.menu.find(2).unwrap().label, tr("Resume"));
     }
 
     #[test]
