@@ -2,6 +2,10 @@
 
 Earlier releases: see the git tags (`v1.4.6` and older) and their commit messages.
 
+## 1.4.15
+
+- Window handling and app skins of the settings window, panel applet and tray now come from the shared Maprisma kit (no visible change). A window moved shortly before hiding keeps its new place.
+
 ## 1.4.14
 
 - Shared Maprisma kit 0.5.1: crashes and errors of the settings window are now written to a private error log (~/.local/state/maprisma-narrator/errors.log).
