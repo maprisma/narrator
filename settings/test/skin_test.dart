@@ -81,7 +81,7 @@ void main() {
     }
   });
 
-  test('settings preserve other keys and omit Native', () {
+  test('settings preserve other keys and omit Follow Maprisma', () {
     final dir = Directory.systemTemp.createTempSync('skin-test-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/settings.json')
@@ -93,12 +93,13 @@ void main() {
       'corners': 'rounded',
       'skin': 'disco',
     });
-    saveLook(skin: 'native', file: file);
+    saveLook(skin: 'follow', file: file);
     expect(jsonDecode(file.readAsStringSync()), {
       'language': 'de',
       'corners': 'rounded',
     });
     expect(LookSettings.fromJson({'skin': 'bogus'}).skin, 'native');
+    expect(LookSettings.fromJson({}).skin, 'follow');
   });
 
   testWidgets('selecting a skin saves and applies it live', (tester) async {
@@ -122,7 +123,7 @@ void main() {
           w is OutlinedButton &&
           w.child is Row &&
           find
-              .descendant(of: find.byWidget(w), matching: find.text('Native'))
+              .descendant(of: find.byWidget(w), matching: find.text('Follow Maprisma'))
               .evaluate()
               .isNotEmpty,
     );

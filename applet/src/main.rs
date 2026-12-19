@@ -258,6 +258,7 @@ struct Narrator {
     busy: bool,         // a request is on its way
     shot: Shot,
     corners: String, // Settings › Corners (corners.rs)
+    app_skin: String,
     skin: String,
     screenshot_key: bool,
     /// The settings page (Language, F12, Corners) is shown instead of the menu.
@@ -306,7 +307,7 @@ fn look_settings() -> (bool, String, String) {
     (
         saved.get("screenshot_key").and_then(Value::as_bool) != Some(false),
         corners::normalize(saved.get("corners").and_then(Value::as_str).unwrap_or("")).to_string(),
-        skin::normalize(saved.get(skin::KEY).and_then(Value::as_str).unwrap_or("")).to_string(),
+        skin::normalize_app(saved.get(skin::KEY).and_then(Value::as_str)).to_string(),
     )
 }
 
@@ -747,11 +748,11 @@ impl Narrator {
         }
         page = page.push(setting(
             tr("App skin"),
-            choice(skin::label(&self.skin, |s| tr(s).to_owned()), self.skin_open, Message::ToggleSkin),
+            choice(skin::label(&self.app_skin, |s| tr(s).to_owned()), self.skin_open, Message::ToggleSkin),
         ));
         if self.skin_open {
-            for skin in skin::SKINS {
-                let label = if self.skin == skin {
+            for skin in skin::APP_SKINS {
+                let label = if self.app_skin == skin {
                     format!("✓ {}", skin::label(skin, |s| tr(s).to_owned()))
                 } else {
                     skin::label(skin, |s| tr(s).to_owned())
@@ -809,7 +810,8 @@ impl Narrator {
             let (screenshot_key, corners, skin) = look_settings();
             self.screenshot_key = screenshot_key;
             self.corners = corners;
-            self.skin = skin;
+            self.app_skin = skin;
+            self.skin = skin::resolve_app_skin(Some(&self.app_skin)).to_string();
             corners::set_current(&self.corners);
         }
         // The desktop's colours and corners (Maprisma Theme can change them any time); the
@@ -973,7 +975,9 @@ impl cosmic::Application for Narrator {
             }
             // The view reads the look itself (active_theme, corners); this message's redraw
             // is all a change needs, in the popup and on the panel icon.
-            Message::LookRefreshed => {}
+            Message::LookRefreshed => {
+                self.skin = skin::resolve_app_skin(Some(&self.app_skin)).to_string();
+            }
             Message::Watched(state) => self.set_reading(state.as_ref()),
             Message::State(state) => {
                 if state.get("error").is_none() {
@@ -1063,10 +1067,11 @@ impl cosmic::Application for Narrator {
                 self.corners_open = false;
             }
             Message::Skin(choice) => {
-                let choice = skin::normalize(choice);
+                let choice = skin::normalize_app(Some(choice));
                 self.setting_error =
-                    save_setting(skin::KEY, (choice != "native").then(|| json!(choice))).is_err();
-                self.skin = choice.to_owned();
+                    save_setting(skin::KEY, (choice != skin::FOLLOW).then(|| json!(choice))).is_err();
+                self.app_skin = choice.to_owned();
+                self.skin = skin::resolve_app_skin(Some(choice)).to_string();
                 self.skin_open = false;
             }
             Message::SetShotKey(on) => {

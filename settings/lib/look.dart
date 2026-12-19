@@ -25,7 +25,7 @@ class LookSettings {
   const LookSettings({
     this.screenshotKey = true,
     this.corners = 'desktop',
-    this.skin = 'native',
+    this.skin = followSkin,
   });
   final bool screenshotKey;
   final String corners;
@@ -39,7 +39,7 @@ class LookSettings {
     return LookSettings(
       screenshotKey: key is bool ? key : true,
       corners: cornerChoices.contains(corners) ? corners as String : 'desktop',
-      skin: normalizeSkin(
+      skin: normalizeAppSkin(
         map[skinKey] is String ? map[skinKey] as String : null,
       ),
     );
@@ -75,7 +75,7 @@ void saveLook({
   File? file,
 }) {
   if (corners != null && !cornerChoices.contains(corners)) return;
-  if (skin != null && !appSkins.contains(skin)) return;
+  if (skin != null && !perAppSkins.contains(skin)) return;
   final target = file ?? lookSettingsFile();
   Map<String, dynamic> settings = {};
   try {
@@ -93,7 +93,7 @@ void saveLook({
     }
   }
   if (skin != null) {
-    if (skin == 'native') {
+    if (skin == followSkin) {
       settings.remove(skinKey);
     } else {
       settings[skinKey] = skin;

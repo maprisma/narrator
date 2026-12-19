@@ -543,9 +543,9 @@ class _SettingsPageState extends State<SettingsPage> {
         suffixes: [
           ChoiceButton(
             title: tr('App skin'),
-            options: [for (final skin in appSkins) (skin, skinLabel(skin, tr))],
+            options: [for (final skin in perAppSkins) (skin, skinLabel(skin, tr))],
             swatches: {
-              for (final skin in appSkins)
+              for (final skin in perAppSkins)
                 if (skinStyle(skin) case final style?) skin: style.accent,
             },
             value: look.value.skin,

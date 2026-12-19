@@ -90,6 +90,9 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
   /// Maprisma Settings › App windows: see-through windows for all Maprisma apps (window_style.dart).
   WindowStyleWatcher? _windowStyle;
 
+  /// Maprisma Settings › All Maprisma apps: global App Skin for apps set to Follow Maprisma.
+  GlobalSkinWatcher? _globalSkin;
+
   /// Hyprland: the window's place, kept next to its size and put back each time it shows
   /// (window.dart); null in tests.
   WindowPlaceKeeper? _windowPlace;
@@ -119,6 +122,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
         (_) => _reloadLook(),
       );
       _windowStyle = WindowStyleWatcher();
+      _globalSkin = GlobalSkinWatcher();
       _windowPlace = WindowPlaceKeeper(
         saved: appWindow.readPlace(),
         save: (x, y) async => appWindow.savePlace(x, y),
@@ -130,6 +134,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
   void dispose() {
     _lookTimer?.cancel();
     _windowStyle?.dispose();
+    _globalSkin?.dispose();
     _windowPlace?.dispose();
     if (_ownsUpdater) _updater.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -150,11 +155,11 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final style = _windowStyle;
-    if (style == null) return _app(1);
-    return ValueListenableBuilder<double>(
-      valueListenable: style,
-      builder: (context, alpha, _) => _app(alpha),
+    final listenables = <Listenable>[?_windowStyle, ?_globalSkin];
+    if (listenables.isEmpty) return _app(1);
+    return ListenableBuilder(
+      listenable: Listenable.merge(listenables),
+      builder: (context, _) => _app(_windowStyle?.value ?? 1),
     );
   }
 
@@ -174,12 +179,16 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
                 ...desktop.colors,
               };
               final radius = cornerRadius(settings.corners, desktop.rounding);
+              final effectiveSkin = resolveAppSkin(
+                settings.skin,
+                globalSkin: _globalSkin?.value,
+              );
               return MaterialApp(
                 title: tr('Maprisma Narrator'),
                 debugShowCheckedModeBanner: false,
                 navigatorKey: shotNavigator,
                 scaffoldMessengerKey: shotMessenger,
-                themeMode: settings.skin == 'native'
+                themeMode: effectiveSkin == 'native'
                     ? appThemeMode(colors)
                     : ThemeMode.dark,
                 theme: withWindowAlpha(
@@ -190,7 +199,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
                       radius,
                       fonts: desktop.fonts,
                     ),
-                    settings.skin,
+                    effectiveSkin,
                     radius: radius,
                   ),
                   alpha,
@@ -203,7 +212,7 @@ class _SettingsAppState extends State<SettingsApp> with WidgetsBindingObserver {
                       radius,
                       fonts: desktop.fonts,
                     ),
-                    settings.skin,
+                    effectiveSkin,
                     radius: radius,
                   ),
                   alpha,
